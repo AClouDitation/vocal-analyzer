@@ -61,6 +61,7 @@ class FrameFeatures:
     cpp_db: float | None = None
     hf_ratio: float = 0.0
     noise_hf_ratio: float = 0.0
+    edge_core_db: float = 0.0
     spectral_centroid_hz: float = 0.0
 
     def to_dict(self) -> dict[str, object]:
@@ -332,6 +333,7 @@ def extract_features(
 
     band_low = (freqs >= 70.0) & (freqs <= 4500.0)
     band_hf = (freqs >= 1500.0) & (freqs <= 4500.0)
+    band_core = (freqs >= 1800.0) & (freqs <= 4500.0)
     band_noise = (freqs >= 4500.0) & (freqs <= min(10000.0, float(freqs[-1])))
     band_a3 = (freqs >= 2000.0) & (freqs <= 3800.0)
 
@@ -349,8 +351,11 @@ def extract_features(
 
         total_power = float(np.sum(power)) + 1e-12
         low_power = float(np.sum(power[band_low])) + 1e-12
+        core_power = float(np.sum(power[band_core])) + 1e-12
+        noise_power = float(np.sum(power[band_noise])) + 1e-12
         hf_ratio = float(np.sum(power[band_hf]) / low_power)
-        noise_hf_ratio = float(np.sum(power[band_noise]) / total_power)
+        noise_hf_ratio = float(noise_power / total_power)
+        edge_core_db = float(np.clip(10.0 * math.log10(core_power / noise_power), -15.0, 40.0))
         centroid = float(np.sum(freqs * mag) / (np.sum(mag) + 1e-12))
 
         if f0_hz is None:
@@ -363,6 +368,7 @@ def extract_features(
                     yin_aperiodicity=round(aper, 4),
                     hf_ratio=round(hf_ratio, 4),
                     noise_hf_ratio=round(noise_hf_ratio, 4),
+                    edge_core_db=round(edge_core_db, 2),
                     spectral_centroid_hz=round(centroid, 1),
                 )
             )
@@ -427,6 +433,7 @@ def extract_features(
                 cpp_db=round(cpp_db, 2),
                 hf_ratio=round(hf_ratio, 4),
                 noise_hf_ratio=round(noise_hf_ratio, 4),
+                edge_core_db=round(edge_core_db, 2),
                 spectral_centroid_hz=round(centroid, 1),
             )
         )

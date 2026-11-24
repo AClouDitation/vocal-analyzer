@@ -25,6 +25,70 @@ VOICE_PRESETS: dict[str, dict[str, float]] = {
     "high_female": {"passaggio_1_midi": 71.0, "passaggio_2_midi": 76.0},  # B4 - E5
 }
 
+EDGE_SCALE_LEVELS: tuple[dict[str, object], ...] = (
+    {
+        "id": "L1",
+        "zh_name": "L1 全声带厚振",
+        "en_name": "Full Thick Fold",
+        "min_pct": 0,
+        "max_pct": 25,
+        "color": "#ef4444",
+        "desc": "声带厚重全振动（胸声主导）",
+    },
+    {
+        "id": "L2",
+        "zh_name": "L2 轻度边缘化",
+        "en_name": "Thick-Edge Mix",
+        "min_pct": 25,
+        "max_pct": 45,
+        "color": "#f97316",
+        "desc": "开始去重但保留较强胸声厚度（强混）",
+    },
+    {
+        "id": "L3",
+        "zh_name": "L3 中度边缘化",
+        "en_name": "Balanced Edge",
+        "min_pct": 45,
+        "max_pct": 65,
+        "color": "#eab308",
+        "desc": "声带适度拉薄且闭合均衡（平衡混）",
+    },
+    {
+        "id": "L4",
+        "zh_name": "L4 高度边缘化",
+        "en_name": "Thin Edge",
+        "min_pct": 65,
+        "max_pct": 82,
+        "color": "#14b8a6",
+        "desc": "声带轻薄边缘闭合清晰（弱混/轻混）",
+    },
+    {
+        "id": "L5",
+        "zh_name": "L5 极致边缘化",
+        "en_name": "Pure Edge Core",
+        "min_pct": 82,
+        "max_pct": 100,
+        "color": "#06b6d4",
+        "desc": "高纯净度声带边缘振动（头声/强芯轻机能）",
+    },
+)
+
+
+def classify_edge_level(edge_degree: float, breathiness: float) -> str:
+    """Return scale level id ('L1'..'L5' or 'AIRY' when glottal closure is too open)."""
+    if breathiness >= 0.55:
+        return "AIRY"
+    pct = edge_degree * 100.0
+    if pct < 25.0:
+        return "L1"
+    if pct < 45.0:
+        return "L2"
+    if pct < 65.0:
+        return "L3"
+    if pct < 82.0:
+        return "L4"
+    return "L5"
+
 
 @dataclass(slots=True)
 class ClassifierParams:
@@ -69,6 +133,11 @@ class FramePrediction:
     weight: float | None
     breathiness: float | None
     pitch_zone: float | None
+    edge_degree: float | None
+    edge_level: str | None
+    thinness: float | None
+    closure: float | None
+    core_focus: float | None
     probs: dict[str, float]
 
     def to_dict(self) -> dict[str, object]:
@@ -89,6 +158,8 @@ class RegisterSegment:
     avg_note: str
     avg_weight: float
     avg_breathiness: float
+    avg_edge_degree: float
+    edge_level: str
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -164,6 +235,31 @@ def compute_vocal_axes(
     pitch_zone = (midi - params.passaggio_1_midi) / span_midi
 
     return weight, breathiness, pitch_zone
+
+
+def compute_edge_metrics(
+    frame: FrameFeatures,
+    weight: float,
+    breathiness: float,
+    pitch_zone: float,
+) -> tuple[float, str, float, float, float]:
+    """Compute vocal fold edge-vibration degree (0-1) and its 3 physical components.
+
+    Effective edge vibration requires BOTH vocal-fold thinning (low weight) AND
+    clean medial edge closure (low breathiness + concentrated 1.8-4.5 kHz core).
+    Breathy falsetto is thin, but poor closure strongly suppresses effective edge score.
+    """
+    thinness = _clip01(1.0 - weight)
+    closure = _clip01(1.0 - breathiness)
+    core_focus = _clip01((frame.edge_core_db + 4.0) / 24.0)
+
+    # Mild bonus for high-range CT stretching when clean & thin
+    stretch_bonus = 0.08 * _clip01((pitch_zone - 0.5) / 1.5) * thinness
+    raw_edge = (0.10 + 0.90 * thinness + stretch_bonus) * (0.76 + 0.24 * core_focus)
+    closure_gate = closure**1.35
+    edge_degree = _clip01(raw_edge * closure_gate)
+    edge_level = classify_edge_level(edge_degree, breathiness)
+    return edge_degree, edge_level, thinness, closure, core_focus
 
 
 def _score_registers(
@@ -248,6 +344,7 @@ def classify_frames(
     probs_matrix = np.zeros((n, n_cls), dtype=np.float64)
     voiced_mask = np.zeros(n, dtype=bool)
     axes: list[tuple[float, float, float] | None] = [None] * n
+    edges: list[tuple[float, str, float, float, float] | None] = [None] * n
 
     for idx, frame in enumerate(frames):
         if not frame.voiced:
@@ -255,6 +352,7 @@ def classify_frames(
         voiced_mask[idx] = True
         weight, breathiness, pitch_zone = compute_vocal_axes(frame, cfg)
         axes[idx] = (weight, breathiness, pitch_zone)
+        edges[idx] = compute_edge_metrics(frame, weight, breathiness, pitch_zone)
         probs_matrix[idx] = _score_registers(weight, breathiness, pitch_zone)
 
     win_frames = max(1, int(round(cfg.smoothing_ms / max(cfg.hop_ms, 1.0))))
@@ -264,7 +362,7 @@ def classify_frames(
 
     predictions: list[FramePrediction] = []
     for idx, frame in enumerate(frames):
-        if not voiced_mask[idx] or axes[idx] is None:
+        if not voiced_mask[idx] or axes[idx] is None or edges[idx] is None:
             predictions.append(
                 FramePrediction(
                     time_s=frame.time_s,
@@ -274,6 +372,11 @@ def classify_frames(
                     weight=None,
                     breathiness=None,
                     pitch_zone=None,
+                    edge_degree=None,
+                    edge_level=None,
+                    thinness=None,
+                    closure=None,
+                    core_focus=None,
                     probs={r.value: 0.0 for r in REGISTERS_ORDER},
                 )
             )
@@ -282,6 +385,7 @@ def classify_frames(
         row = smoothed[idx]
         best_i = int(np.argmax(row))
         weight, breathiness, pitch_zone = axes[idx]
+        edge_degree, edge_level, thinness, closure, core_focus = edges[idx]
         predictions.append(
             FramePrediction(
                 time_s=frame.time_s,
@@ -291,6 +395,11 @@ def classify_frames(
                 weight=round(weight, 3),
                 breathiness=round(breathiness, 3),
                 pitch_zone=round(pitch_zone, 3),
+                edge_degree=round(edge_degree, 3),
+                edge_level=edge_level,
+                thinness=round(thinness, 3),
+                closure=round(closure, 3),
+                core_focus=round(core_focus, 3),
                 probs={
                     reg.value: round(float(row[c]), 3)
                     for c, reg in enumerate(REGISTERS_ORDER)
@@ -374,6 +483,9 @@ def _build_segments(
         avg_breath = float(
             np.mean([p.breathiness for p in slice_preds if p.breathiness is not None])
         )
+        avg_edge = float(
+            np.mean([p.edge_degree for p in slice_preds if p.edge_degree is not None])
+        )
         avg_conf = float(np.mean([p.probs.get(reg, p.confidence) for p in slice_preds]))
 
         segments.append(
@@ -388,6 +500,8 @@ def _build_segments(
                 avg_note=midi_to_note(avg_midi),
                 avg_weight=round(avg_weight, 3),
                 avg_breathiness=round(avg_breath, 3),
+                avg_edge_degree=round(avg_edge, 3),
+                edge_level=classify_edge_level(avg_edge, avg_breath),
             )
         )
 

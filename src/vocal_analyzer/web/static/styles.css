@@ -474,6 +474,124 @@ tbody tr:hover {
   color: #f1f5f9;
 }
 
+/* Edge Vibration Scale Meter */
+.edge-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.edge-pct {
+  font-size: 24px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.5px;
+  color: #22d3ee;
+}
+
+.edge-level-pill {
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.edge-meter {
+  margin-bottom: 8px;
+}
+
+.edge-meter-track {
+  position: relative;
+  display: flex;
+  height: 20px;
+  border-radius: 6px;
+  overflow: visible;
+  background: var(--surface-2);
+}
+
+.edge-zone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  opacity: 0.85;
+}
+
+.edge-zone:first-child {
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
+.edge-zone:nth-child(5) {
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+
+.edge-needle {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 4px;
+  background: #ffffff;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.95);
+  transition: left 0.06s linear;
+  pointer-events: none;
+}
+
+.edge-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.edge-desc {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.edge-subbars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.subbar-row {
+  display: grid;
+  grid-template-columns: 120px 1fr 34px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.subbar-row strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.subbar-track {
+  height: 6px;
+  background: var(--surface-2);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.subbar-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.06s linear;
+}
+
 .preset-row {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

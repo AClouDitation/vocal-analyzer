@@ -69,6 +69,15 @@ def test_demo_vocal_detects_all_six_registers() -> None:
     assert len(result.waveform_peaks) > 100
     assert abs(sum(result.distribution_pct.values()) - 100.0) < 1.0
 
+    # Verify edge-vibration scale ordering:
+    # Head & Light Mix > Balanced Mix > Chest, and clean Head > breathy Falsetto
+    by_reg = {seg.register: seg for seg in result.segments}
+    assert by_reg["head"].avg_edge_degree > by_reg["balanced_mix"].avg_edge_degree
+    assert by_reg["light_mix"].avg_edge_degree > by_reg["chest"].avg_edge_degree
+    assert by_reg["head"].avg_edge_degree > by_reg["falsetto"].avg_edge_degree + 0.35
+    assert by_reg["falsetto"].edge_level == "AIRY"
+    assert by_reg["chest"].edge_level == "L1"
+
 
 def test_reclassify_updates_predictions_without_reextracting_dsp() -> None:
     audio, sr = generate_demo_vocal(sr=TARGET_SR)

@@ -96,7 +96,8 @@ def _cmd_analyze(audio_path: Path, preset: str, json_out: Path | None) -> int:
             f"  {idx:2d}. {seg.start_s:6.2f}s - {seg.end_s:6.2f}s | "
             f"{info.zh_name:4s} ({seg.confidence * 100:4.0f}%) | "
             f"{seg.avg_note:3s} ({seg.avg_f0_hz:5.1f} Hz) | "
-            f"Weight {seg.avg_weight * 100:3.0f}% | Breath {seg.avg_breathiness * 100:3.0f}%"
+            f"Weight {seg.avg_weight * 100:3.0f}% | Breath {seg.avg_breathiness * 100:3.0f}% | "
+            f"Edge {seg.avg_edge_degree * 100:3.0f}% ({seg.edge_level})"
         )
 
     if json_out is not None:

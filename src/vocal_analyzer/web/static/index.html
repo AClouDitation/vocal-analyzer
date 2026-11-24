@@ -51,6 +51,10 @@
             <span class="label">实时音高</span>
             <div id="livePitch" class="metric-big">—</div>
           </div>
+          <div class="readout-box">
+            <span class="label">边缘化程度</span>
+            <div id="liveEdgeBadge" class="register-badge muted-badge">—</div>
+          </div>
           <div class="prob-bars" id="liveProbBars"></div>
         </div>
       </div>
@@ -69,11 +73,12 @@
 
         <div class="card-header sub-header">
           <div class="tab-group" id="featureTabs">
-            <button class="tab active" data-mode="axes" type="button">声带闭合 vs 气声</button>
-            <button class="tab" data-mode="tilt" type="button">频谱倾斜 (H1-H2 / H1-A3 / Slope)</button>
+            <button class="tab active" data-mode="axes" type="button">闭合 / 气声 / 边缘化</button>
+            <button class="tab" data-mode="edge" type="button">边缘化量表 (L1–L5)</button>
+            <button class="tab" data-mode="tilt" type="button">频谱倾斜 (H1-H2 / A3 / Slope)</button>
             <button class="tab" data-mode="noise" type="button">周期与噪声 (HNR / CPP)</button>
           </div>
-          <span class="hint" id="featureTabHint">绿线: 厚重/闭合度 · 紫线: 气声度 · 浅灰: 波形包络</span>
+          <span class="hint" id="featureTabHint">青线: 边缘化 · 绿线: 厚重/闭合 · 紫线: 气声 · 浅灰: 波形</span>
         </div>
         <div class="canvas-wrap">
           <canvas id="featureCanvas" height="190"></canvas>
@@ -100,11 +105,12 @@
                 <th>平均音高</th>
                 <th>闭合/厚重度</th>
                 <th>气声度</th>
+                <th>边缘化量表</th>
               </tr>
             </thead>
             <tbody id="segmentTableBody">
               <tr>
-                <td colspan="8" class="empty-cell">请上传干声、录制一段人声，或点击「加载 6 声区测试音」开始调试。</td>
+                <td colspan="9" class="empty-cell">请上传干声、录制一段人声，或点击「加载 6 声区测试音」开始调试。</td>
               </tr>
             </tbody>
           </table>
@@ -114,6 +120,53 @@
 
     <!-- Right Debug Sidebar -->
     <aside class="side-col">
+      <!-- Vocal Fold Edge Vibration Scale Meter -->
+      <div class="card edge-card">
+        <div class="card-header">
+          <h2>声带边缘化程度量表</h2>
+          <span class="hint" id="edgeAvgLabel">平均 —</span>
+        </div>
+
+        <div class="edge-header-row">
+          <div class="edge-pct" id="edgePctValue">—</div>
+          <div id="edgeLevelPill" class="edge-level-pill muted-badge">未检测</div>
+        </div>
+
+        <div class="edge-meter">
+          <div class="edge-meter-track">
+            <div class="edge-zone" style="width:25%;background:#ef4444" title="L1 全声带厚振 (0–25%)">L1</div>
+            <div class="edge-zone" style="width:20%;background:#f97316" title="L2 轻度边缘化 (25–45%)">L2</div>
+            <div class="edge-zone" style="width:20%;background:#eab308;color:#111" title="L3 中度边缘化 (45–65%)">L3</div>
+            <div class="edge-zone" style="width:17%;background:#14b8a6" title="L4 高度边缘化 (65–82%)">L4</div>
+            <div class="edge-zone" style="width:18%;background:#06b6d4" title="L5 极致边缘化 (82–100%)">L5</div>
+            <div class="edge-needle hidden" id="edgeNeedle"></div>
+          </div>
+          <div class="edge-ticks">
+            <span>0%</span><span>25</span><span>45</span><span>65</span><span>82</span><span>100%</span>
+          </div>
+        </div>
+
+        <p class="edge-desc" id="edgeDesc">声带边缘化 = 声带轻薄化 × 边缘有效闭合 × 声芯集中度（漏气假声不计入高边缘化）</p>
+
+        <div class="edge-subbars">
+          <div class="subbar-row">
+            <span>声带轻薄度 (Thinness)</span>
+            <div class="subbar-track"><div class="subbar-fill" id="edgeThinFill" style="width:0%;background:#38bdf8"></div></div>
+            <strong id="edgeThinVal">—</strong>
+          </div>
+          <div class="subbar-row">
+            <span>边缘闭合度 (Closure)</span>
+            <div class="subbar-track"><div class="subbar-fill" id="edgeCloseFill" style="width:0%;background:#22c55e"></div></div>
+            <strong id="edgeCloseVal">—</strong>
+          </div>
+          <div class="subbar-row">
+            <span>声芯集中度 (Core)</span>
+            <div class="subbar-track"><div class="subbar-fill" id="edgeCoreFill" style="width:0%;background:#06b6d4"></div></div>
+            <strong id="edgeCoreVal">—</strong>
+          </div>
+        </div>
+      </div>
+
       <!-- VST Preview X-Y Pad -->
       <div class="card xy-card">
         <div class="card-header">
@@ -142,6 +195,8 @@
           <div class="kv"><span>YIN Aperiod.</span><strong id="vAper">—</strong></div>
           <div class="kv"><span>Weight</span><strong id="vWeight">—</strong></div>
           <div class="kv"><span>Breathiness</span><strong id="vBreath">—</strong></div>
+          <div class="kv"><span>边缘化 Edge</span><strong id="vEdge">—</strong></div>
+          <div class="kv"><span>声芯噪比</span><strong id="vCoreDb">—</strong></div>
         </div>
       </div>
 

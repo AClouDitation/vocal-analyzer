@@ -39,8 +39,18 @@
   const currentTimeEl = document.getElementById("currentTime");
   const totalTimeEl = document.getElementById("totalTime");
   const fileNameLabel = document.getElementById("fileNameLabel");
+  const EDGE_LEVEL_META = {
+    L1: { zh: "L1 全声带厚振", color: "#ef4444", desc: "全声带厚重振动（胸声主导，声带质量厚）" },
+    L2: { zh: "L2 轻度边缘化", color: "#f97316", desc: "声带开始去重，但仍保留明显胸声厚实感（强混）" },
+    L3: { zh: "L3 中度边缘化", color: "#eab308", desc: "声带适度拉长变薄且闭合均衡（平衡混）" },
+    L4: { zh: "L4 高度边缘化", color: "#14b8a6", desc: "声带轻薄边缘清晰闭合，无明显漏气（弱混/轻混）" },
+    L5: { zh: "L5 极致边缘化", color: "#06b6d4", desc: "高纯净度声带边缘振动，声芯集中（头声/轻机能）" },
+    AIRY: { zh: "⚠ 漏气未闭", color: "#a855f7", desc: "声带虽薄但声门漏气较多，属于假声/气声，非有效边缘化" },
+  };
+
   const liveRegisterBadge = document.getElementById("liveRegisterBadge");
   const livePitchEl = document.getElementById("livePitch");
+  const liveEdgeBadge = document.getElementById("liveEdgeBadge");
   const liveProbBarsEl = document.getElementById("liveProbBars");
   const registerLegendEl = document.getElementById("registerLegend");
   const distBarEl = document.getElementById("distributionBar");
@@ -175,8 +185,26 @@
 
     renderDistribution();
     renderSegmentTable();
+    updateEdgeAverage();
     renderAllCanvases();
     updateInspectorAtTime(0);
+  }
+
+  function updateEdgeAverage() {
+    const lbl = document.getElementById("edgeAvgLabel");
+    if (!state.analysis) {
+      lbl.textContent = "平均 —";
+      return;
+    }
+    const vals = state.analysis.predictions
+      .filter((p) => p.voiced && p.edge_degree !== null)
+      .map((p) => p.edge_degree);
+    if (!vals.length) {
+      lbl.textContent = "平均 —";
+      return;
+    }
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    lbl.textContent = `全段均值 ${Math.round(avg * 100)}%`;
   }
 
   async function loadDemo() {
@@ -229,6 +257,7 @@
         state.analysis = payload.analysis;
         renderDistribution();
         renderSegmentTable();
+        updateEdgeAverage();
         renderAllCanvases();
         updateInspectorAtTime(state.hoverTime ?? state.cursorTime);
       } catch (err) {
@@ -271,6 +300,55 @@
     document.getElementById("vAper").textContent = `${frame.yin_aperiodicity}`;
     document.getElementById("vWeight").textContent = pred.weight !== null ? `${Math.round(pred.weight * 100)}%` : "—";
     document.getElementById("vBreath").textContent = pred.breathiness !== null ? `${Math.round(pred.breathiness * 100)}%` : "—";
+    document.getElementById("vEdge").textContent = pred.edge_degree !== null ? `${Math.round(pred.edge_degree * 100)}% (${pred.edge_level})` : "—";
+    document.getElementById("vCoreDb").textContent = `${frame.edge_core_db} dB`;
+
+    // Update Edge Scale Meter card & top badge
+    const edgePctEl = document.getElementById("edgePctValue");
+    const edgePillEl = document.getElementById("edgeLevelPill");
+    const edgeNeedleEl = document.getElementById("edgeNeedle");
+    const edgeDescEl = document.getElementById("edgeDesc");
+
+    if (pred.voiced && pred.edge_degree !== null && pred.edge_level) {
+      const pct = Math.round(pred.edge_degree * 100);
+      const em = EDGE_LEVEL_META[pred.edge_level] || EDGE_LEVEL_META.L3;
+      edgePctEl.textContent = `${pct}%`;
+      edgePctEl.style.color = em.color;
+      edgePillEl.textContent = em.zh;
+      edgePillEl.style.background = em.color;
+      edgePillEl.classList.remove("muted-badge");
+      edgeNeedleEl.style.left = `${pct}%`;
+      edgeNeedleEl.classList.remove("hidden");
+      edgeDescEl.textContent = em.desc;
+
+      liveEdgeBadge.textContent = `${em.zh} · ${pct}%`;
+      liveEdgeBadge.style.background = em.color;
+      liveEdgeBadge.classList.remove("muted-badge");
+
+      const thinPct = Math.round((pred.thinness || 0) * 100);
+      const closePct = Math.round((pred.closure || 0) * 100);
+      const corePct = Math.round((pred.core_focus || 0) * 100);
+      document.getElementById("edgeThinFill").style.width = `${thinPct}%`;
+      document.getElementById("edgeThinVal").textContent = `${thinPct}%`;
+      document.getElementById("edgeCloseFill").style.width = `${closePct}%`;
+      document.getElementById("edgeCloseVal").textContent = `${closePct}%`;
+      document.getElementById("edgeCoreFill").style.width = `${corePct}%`;
+      document.getElementById("edgeCoreVal").textContent = `${corePct}%`;
+    } else {
+      edgePctEl.textContent = "—";
+      edgePctEl.style.color = "#64748b";
+      edgePillEl.textContent = "无声 / 气口";
+      edgePillEl.style.background = "";
+      edgePillEl.classList.add("muted-badge");
+      edgeNeedleEl.classList.add("hidden");
+      liveEdgeBadge.textContent = "—";
+      liveEdgeBadge.style.background = "";
+      liveEdgeBadge.classList.add("muted-badge");
+      ["edgeThin", "edgeClose", "edgeCore"].forEach((k) => {
+        document.getElementById(`${k}Fill`).style.width = "0%";
+        document.getElementById(`${k}Val`).textContent = "—";
+      });
+    }
 
     if (pred.voiced && pred.register && state.regMap[pred.register]) {
       const reg = state.regMap[pred.register];
@@ -318,12 +396,13 @@
   function renderSegmentTable() {
     segBodyEl.innerHTML = "";
     if (!state.analysis || state.analysis.segments.length === 0) {
-      segBodyEl.innerHTML = `<tr><td colspan="8" class="empty-cell">未检测到有效发声片段。</td></tr>`;
+      segBodyEl.innerHTML = `<tr><td colspan="9" class="empty-cell">未检测到有效发声片段。</td></tr>`;
       return;
     }
 
     state.analysis.segments.forEach((seg, i) => {
       const reg = state.regMap[seg.register];
+      const em = EDGE_LEVEL_META[seg.edge_level] || EDGE_LEVEL_META.L3;
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td>${i + 1}</td>
@@ -334,6 +413,7 @@
         <td>${seg.avg_note} (${seg.avg_f0_hz} Hz)</td>
         <td>${Math.round(seg.avg_weight * 100)}%</td>
         <td>${Math.round(seg.avg_breathiness * 100)}%</td>
+        <td><span class="pill" style="background:${em.color}">${Math.round(seg.avg_edge_degree * 100)}% · ${seg.edge_level}</span></td>
       `;
       tr.addEventListener("click", () => {
         seekTo(seg.start_s, true);
@@ -547,6 +627,36 @@
       drawYLabels("0%", "50%", "100%");
       drawSeries(preds.map((p) => p.weight), 0, 1, "#22c55e");
       drawSeries(preds.map((p) => p.breathiness), 0, 1, "#a855f7");
+      drawSeries(preds.map((p) => p.edge_degree), 0, 1, "#06b6d4");
+    } else if (state.featureMode === "edge") {
+      // Draw L1..L5 horizontal band zones
+      const zones = [
+        { lo: 0.0, hi: 0.25, label: "L1 全声带", color: "#ef4444" },
+        { lo: 0.25, hi: 0.45, label: "L2 轻边缘", color: "#f97316" },
+        { lo: 0.45, hi: 0.65, label: "L3 中边缘", color: "#eab308" },
+        { lo: 0.65, hi: 0.82, label: "L4 高边缘", color: "#14b8a6" },
+        { lo: 0.82, hi: 1.0, label: "L5 极致边缘", color: "#06b6d4" },
+      ];
+      zones.forEach((z) => {
+        const yTop = padT + (1 - z.hi) * plotH;
+        const yBot = padT + (1 - z.lo) * plotH;
+        ctx.fillStyle = `${z.color}16`;
+        ctx.fillRect(padL, yTop, plotW, yBot - yTop);
+        ctx.strokeStyle = `${z.color}44`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, yTop);
+        ctx.lineTo(w - padR, yTop);
+        ctx.stroke();
+
+        ctx.fillStyle = `${z.color}cc`;
+        ctx.font = "600 10px sans-serif";
+        ctx.textAlign = "right";
+        ctx.fillText(z.label, w - padR - 4, (yTop + yBot) / 2 + 3.5);
+      });
+      drawYLabels("0%", "50%", "100%");
+      drawSeries(preds.map((p) => p.breathiness), 0, 1, "rgba(168,85,247,0.55)");
+      drawSeries(preds.map((p) => p.edge_degree), 0, 1, "#22d3ee");
     } else if (state.featureMode === "tilt") {
       drawYLabels("-10", "15", "40 dB");
       drawSeries(frames.map((f) => f.h1_h2_db), -10, 40, "#f97316");
@@ -761,7 +871,8 @@
 
   // Feature tabs
   const TAB_HINTS = {
-    axes: "绿线: 厚重/闭合度 · 紫线: 气声度 · 浅灰: 波形包络",
+    axes: "青线: 边缘化 · 绿线: 厚重/闭合 · 紫线: 气声 · 浅灰: 波形",
+    edge: "亮青线: 边缘化程度 (L1–L5 分区) · 淡紫线: 气声度（气声过高会压低有效边缘化）",
     tilt: "橙线: H1-H2 · 蓝线: H1-A3 · 黄线: -Slope (dB/oct)（越低越厚重/胸声）",
     noise: "蓝线: HNR (dB) · 红线: CPP (dB)（越低越漏气/偏假声）",
   };

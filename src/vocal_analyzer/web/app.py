@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from vocal_analyzer import __version__
 from vocal_analyzer.audio import TARGET_SR, audio_to_wav_bytes, generate_demo_vocal, load_audio
-from vocal_analyzer.classifier import VOICE_PRESETS, ClassifierParams
+from vocal_analyzer.classifier import EDGE_SCALE_LEVELS, VOICE_PRESETS, ClassifierParams
 from vocal_analyzer.pipeline import AnalysisResult, analyze_samples, reclassify_analysis
 from vocal_analyzer.registers import REGISTER_INFO, VocalRegister
 
@@ -88,6 +88,7 @@ def create_app() -> FastAPI:
         return {
             "version": __version__,
             "registers": [REGISTER_INFO[r].to_dict() for r in VocalRegister],
+            "edge_scale": list(EDGE_SCALE_LEVELS),
             "presets": VOICE_PRESETS,
             "default_params": ClassifierParams().to_dict(),
         }

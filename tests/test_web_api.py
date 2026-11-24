@@ -19,6 +19,7 @@ def test_web_index_and_meta() -> None:
     assert res_meta.status_code == 200
     data = res_meta.json()
     assert len(data["registers"]) == 6
+    assert len(data["edge_scale"]) == 5
     assert "male" in data["presets"]
     assert "female" in data["presets"]
 
