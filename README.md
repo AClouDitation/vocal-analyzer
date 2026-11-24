@@ -1,6 +1,6 @@
 # Vocal Analyzer (人声分析器)
 
-Analyze vocal recordings to identify singing registers and voice qualities:
+Analyze vocal recordings to identify singing registers and voice qualities, starting with an interactive **Web Debug Workbench** built on a clean frame-based DSP core designed for future porting to a **VST plugin**.
 
 | ID | 中文 | English | Typical Acoustic Tendencies |
 |---|---|---|---|
@@ -17,13 +17,23 @@ Analyze vocal recordings to identify singing registers and voice qualities:
 # Install dependencies and create virtual environment
 uv sync
 
-# List supported vocal registers
-uv run vocal-analyzer --list-registers
+# Launch the interactive Web Debug Workbench (http://127.0.0.1:8000)
+uv run vocal-analyzer web
+
+# Analyze a local audio file from CLI
+uv run vocal-analyzer analyze path/to/vocal.wav --preset male
 
 # Run tests & linter
 uv run pytest
 uv run ruff check .
 ```
+
+## Web Debug Workbench Features
+- **Upload or record live** directly from your microphone (WAV/FLAC/OGG/MP3 upload + browser PCM16 mic recorder)
+- **Built-in 6-register test audio** (`加载 6 声区测试音`) to inspect DSP curves and thresholds immediately
+- **Synchronized timeline & playback**: Pitch ($F_0$) + Passaggio ($P_1 / P_2$) lines, color-coded register segments, waveform, Weight vs. Breathiness, `H1-H2` / `H1-A3` / Spectral Slope, and `HNR` / `CPP`
+- **VST-style X-Y Pad**: real-time Vocal Weight vs. Breathiness scatter plot
+- **Live parameter tuning**: drag Passaggio, `H1-H2`, `HNR`, Bias, and smoothing sliders to reclassify instantly without recomputing DSP
 
 ## Project Layout
 
@@ -31,9 +41,12 @@ uv run ruff check .
 .
 ├── pyproject.toml
 ├── src/vocal_analyzer/
-│   ├── __init__.py
-│   ├── registers.py    # Vocal register definitions & metadata
-│   └── cli.py          # CLI entry point
+│   ├── registers.py    # 6 vocal register definitions, metadata & colors
+│   ├── audio.py        # Audio decoding, resampling, WAV encoding & synthetic demo
+│   ├── features.py     # Pure frame-based DSP: YIN F0, H1-H2, H1-A3, Slope, HNR, CPP
+│   ├── classifier.py   # Tunable 6-register scoring, smoothing & segment merging
+│   ├── pipeline.py     # End-to-end analyze & fast reclassify helpers
+│   ├── cli.py          # CLI (`web`, `analyze`, `--list-registers`)
+│   └── web/            # FastAPI backend + interactive HTML/Canvas debug UI
 └── tests/
-    └── test_registers.py
 ```

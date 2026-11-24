@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import json
 from collections.abc import Sequence
 from pathlib import Path
 
+import uvicorn
+
 from vocal_analyzer import __version__
+from vocal_analyzer.classifier import VOICE_PRESETS, ClassifierParams
+from vocal_analyzer.pipeline import analyze_audio
 from vocal_analyzer.registers import REGISTER_INFO, VocalRegister
 
 
@@ -25,12 +30,37 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="List all supported vocal registers and exit.",
     )
-    parser.add_argument(
-        "audio_path",
-        nargs="?",
-        type=Path,
-        help="Path to an audio recording to analyze (pipeline coming soon).",
+
+    subparsers = parser.add_subparsers(dest="command")
+
+    # Subcommand: web
+    web_parser = subparsers.add_parser(
+        "web",
+        help="Launch the interactive Web debug workbench.",
     )
+    web_parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    web_parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
+    web_parser.add_argument("--reload", action="store_true", help="Enable auto-reload for dev")
+
+    # Subcommand: analyze
+    analyze_parser = subparsers.add_parser(
+        "analyze",
+        help="Analyze a local audio file from the command line.",
+    )
+    analyze_parser.add_argument("audio_path", type=Path, help="Path to audio file (WAV/FLAC/MP3)")
+    analyze_parser.add_argument(
+        "--preset",
+        choices=tuple(VOICE_PRESETS.keys()),
+        default="male",
+        help="Voice range preset (default: male)",
+    )
+    analyze_parser.add_argument(
+        "--json-out",
+        type=Path,
+        default=None,
+        help="Optional path to save full JSON analysis output.",
+    )
+
     return parser
 
 
@@ -44,6 +74,38 @@ def format_register_table() -> str:
     return "\n".join(lines)
 
 
+def _cmd_analyze(audio_path: Path, preset: str, json_out: Path | None) -> int:
+    if not audio_path.exists():
+        raise SystemExit(f"Audio file not found: {audio_path}")
+
+    params = ClassifierParams.from_preset(preset)
+    result = analyze_audio(audio_path, params=params)
+
+    print(f"File: {audio_path} ({result.duration_s:.2f}s @ {result.sample_rate} Hz)")
+    print("Distribution:")
+    for reg in VocalRegister:
+        pct = result.distribution_pct.get(reg.value, 0.0)
+        if pct > 0:
+            info = REGISTER_INFO[reg]
+            print(f"  {info.zh_name:4s} ({reg.value:12s}): {pct:5.1f}%")
+
+    print("\nSegments:")
+    for idx, seg in enumerate(result.segments, start=1):
+        info = REGISTER_INFO[VocalRegister(seg.register)]
+        print(
+            f"  {idx:2d}. {seg.start_s:6.2f}s - {seg.end_s:6.2f}s | "
+            f"{info.zh_name:4s} ({seg.confidence * 100:4.0f}%) | "
+            f"{seg.avg_note:3s} ({seg.avg_f0_hz:5.1f} Hz) | "
+            f"Weight {seg.avg_weight * 100:3.0f}% | Breath {seg.avg_breathiness * 100:3.0f}%"
+        )
+
+    if json_out is not None:
+        json_out.write_text(json.dumps(result.to_dict(), indent=2, ensure_ascii=False), "utf-8")
+        print(f"\nSaved JSON analysis to {json_out}")
+
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -52,11 +114,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(format_register_table())
         return 0
 
-    if args.audio_path is not None:
-        if not args.audio_path.exists():
-            parser.error(f"Audio file not found: {args.audio_path}")
-        print(f"Audio analysis pipeline is not implemented yet. Received: {args.audio_path}")
+    if args.command == "web":
+        uvicorn.run(
+            "vocal_analyzer.web.app:app",
+            host=args.host,
+            port=args.port,
+            reload=args.reload,
+        )
         return 0
+
+    if args.command == "analyze":
+        return _cmd_analyze(args.audio_path, args.preset, args.json_out)
 
     parser.print_help()
     return 0

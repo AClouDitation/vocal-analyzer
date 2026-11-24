@@ -1,0 +1,84 @@
+"""Tests for acoustic DSP extraction and 6-register vocal classification."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from vocal_analyzer.audio import TARGET_SR, generate_demo_vocal
+from vocal_analyzer.classifier import ClassifierParams
+from vocal_analyzer.features import extract_features
+from vocal_analyzer.pipeline import analyze_samples, reclassify_analysis
+
+
+def _make_harmonic_tone(
+    f0_hz: float,
+    duration_s: float = 0.6,
+    rolloff: float = 1.0,
+    noise_amp: float = 0.0,
+    sr: int = TARGET_SR,
+) -> np.ndarray:
+    t = np.arange(int(sr * duration_s), dtype=np.float64) / sr
+    y = np.zeros_like(t)
+    for k in range(1, 12):
+        if k * f0_hz < sr * 0.45:
+            y += (1.0 / (k**rolloff)) * np.sin(2.0 * np.pi * k * f0_hz * t)
+    y = y / (np.sqrt(np.mean(y * y)) + 1e-12)
+    if noise_amp > 0:
+        rng = np.random.default_rng(7)
+        y = y + noise_amp * rng.standard_normal(y.size)
+    y = 0.6 * y / (np.max(np.abs(y)) + 1e-12)
+    return y.astype(np.float32)
+
+
+def test_yin_pitch_and_acoustic_feature_trends() -> None:
+    clean_thick = _make_harmonic_tone(220.0, rolloff=0.7, noise_amp=0.0)
+    breathy_thin = _make_harmonic_tone(440.0, rolloff=3.2, noise_amp=0.45)
+
+    feats_thick = [f for f in extract_features(clean_thick) if f.voiced]
+    feats_breathy = [f for f in extract_features(breathy_thin) if f.voiced]
+
+    assert len(feats_thick) > 10
+    assert len(feats_breathy) > 10
+
+    f0_thick = float(np.median([f.f0_hz for f in feats_thick if f.f0_hz is not None]))
+    f0_breathy = float(np.median([f.f0_hz for f in feats_breathy if f.f0_hz is not None]))
+    assert abs(f0_thick - 220.0) < 3.0
+    assert abs(f0_breathy - 440.0) < 6.0
+
+    # Thick tone should have lower H1-H2 and higher HNR & CPP than breathy thin tone
+    h1h2_thick = float(np.median([f.h1_h2_db for f in feats_thick if f.h1_h2_db is not None]))
+    h1h2_breathy = float(np.median([f.h1_h2_db for f in feats_breathy if f.h1_h2_db is not None]))
+    assert h1h2_thick < h1h2_breathy
+
+    hnr_thick = float(np.median([f.hnr_db for f in feats_thick if f.hnr_db is not None]))
+    hnr_breathy = float(np.median([f.hnr_db for f in feats_breathy if f.hnr_db is not None]))
+    assert hnr_thick > hnr_breathy + 4.0
+
+    cpp_thick = float(np.median([f.cpp_db for f in feats_thick if f.cpp_db is not None]))
+    cpp_breathy = float(np.median([f.cpp_db for f in feats_breathy if f.cpp_db is not None]))
+    assert cpp_thick > cpp_breathy
+
+
+def test_demo_vocal_detects_all_six_registers() -> None:
+    audio, sr = generate_demo_vocal(sr=TARGET_SR)
+    result = analyze_samples(audio, sr=sr)
+
+    detected = {seg.register for seg in result.segments}
+    expected = {"chest", "strong_mix", "balanced_mix", "light_mix", "head", "falsetto"}
+    assert detected == expected, f"Expected all 6 registers, got {detected} ({result.segments})"
+    assert len(result.waveform_peaks) > 100
+    assert abs(sum(result.distribution_pct.values()) - 100.0) < 1.0
+
+
+def test_reclassify_updates_predictions_without_reextracting_dsp() -> None:
+    audio, sr = generate_demo_vocal(sr=TARGET_SR)
+    base = analyze_samples(audio, sr=sr)
+
+    # Pushing weight_bias up strongly should increase chest/strong_mix share
+    heavy_params = ClassifierParams(weight_bias=0.30)
+    heavy = reclassify_analysis(base, heavy_params)
+
+    assert heavy.frames is base.frames
+    base_heavy = base.distribution_pct["chest"] + base.distribution_pct["strong_mix"]
+    new_heavy = heavy.distribution_pct["chest"] + heavy.distribution_pct["strong_mix"]
+    assert new_heavy > base_heavy

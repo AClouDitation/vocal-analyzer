@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vocal Analyzer · 人声声区分析调试台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div>
+        <h1>Vocal Analyzer</h1>
+        <p class="subtitle">人声声区分析调试台 · Chest / Mix / Head / Falsetto (VST DSP Prototype)</p>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <label class="btn btn-primary" for="fileInput">上传干声录音</label>
+      <input id="fileInput" type="file" accept=".wav,.flac,.ogg,.mp3,audio/*" hidden />
+      <button id="recordBtn" class="btn btn-record" type="button">● 麦克风录音</button>
+      <button id="demoBtn" class="btn btn-secondary" type="button">加载 6 声区测试音</button>
+      <button id="exportBtn" class="btn btn-ghost" type="button" disabled>导出 JSON</button>
+    </div>
+  </header>
+
+  <div id="statusBar" class="status-bar hidden"></div>
+
+  <main class="workspace">
+    <!-- Left / Main Column -->
+    <section class="main-col">
+      <!-- Transport & Live Readout -->
+      <div class="card transport-card">
+        <div class="transport-controls">
+          <button id="playBtn" class="btn btn-play" type="button" disabled>▶ 播放</button>
+          <div class="time-display">
+            <span id="currentTime">0.00s</span>
+            <span class="muted">/</span>
+            <span id="totalTime">0.00s</span>
+          </div>
+          <span id="fileNameLabel" class="filename-chip">未加载音频</span>
+        </div>
+
+        <div class="live-readout">
+          <div class="readout-box">
+            <span class="label">当前声区</span>
+            <div id="liveRegisterBadge" class="register-badge muted-badge">—</div>
+          </div>
+          <div class="readout-box">
+            <span class="label">实时音高</span>
+            <div id="livePitch" class="metric-big">—</div>
+          </div>
+          <div class="prob-bars" id="liveProbBars"></div>
+        </div>
+      </div>
+
+      <!-- Synchronized Timeline Canvases -->
+      <div class="card timeline-card" id="dropZone">
+        <div class="card-header">
+          <div>
+            <h2>音高与声区时间轴 <span class="hint">（点击或拖动可定位播放，空格键播放/暂停）</span></h2>
+          </div>
+          <div class="legend" id="registerLegend"></div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="pitchCanvas" height="270"></canvas>
+        </div>
+
+        <div class="card-header sub-header">
+          <div class="tab-group" id="featureTabs">
+            <button class="tab active" data-mode="axes" type="button">声带闭合 vs 气声</button>
+            <button class="tab" data-mode="tilt" type="button">频谱倾斜 (H1-H2 / H1-A3 / Slope)</button>
+            <button class="tab" data-mode="noise" type="button">周期与噪声 (HNR / CPP)</button>
+          </div>
+          <span class="hint" id="featureTabHint">绿线: 厚重/闭合度 · 紫线: 气声度 · 浅灰: 波形包络</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="featureCanvas" height="190"></canvas>
+        </div>
+      </div>
+
+      <!-- Distribution & Segment Table -->
+      <div class="card segments-card">
+        <div class="card-header">
+          <h2>声区分布与分段详情</h2>
+          <span class="hint">点击任意分段即可跳转试听</span>
+        </div>
+        <div class="dist-bar" id="distributionBar"></div>
+        <div class="dist-labels" id="distributionLabels"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>时间段</th>
+                <th>时长</th>
+                <th>声区</th>
+                <th>置信度</th>
+                <th>平均音高</th>
+                <th>闭合/厚重度</th>
+                <th>气声度</th>
+              </tr>
+            </thead>
+            <tbody id="segmentTableBody">
+              <tr>
+                <td colspan="8" class="empty-cell">请上传干声、录制一段人声，或点击「加载 6 声区测试音」开始调试。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Debug Sidebar -->
+    <aside class="side-col">
+      <!-- VST Preview X-Y Pad -->
+      <div class="card xy-card">
+        <div class="card-header">
+          <h2>VST 视觉原型 · 闭合 vs 气声</h2>
+          <span class="hint">X-Y 声区分布</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="xyCanvas" height="230"></canvas>
+        </div>
+      </div>
+
+      <!-- Raw DSP Frame Inspector -->
+      <div class="card inspector-card">
+        <div class="card-header">
+          <h2>当前帧 DSP 原始指标</h2>
+          <span class="hint" id="inspectorTime">@ —</span>
+        </div>
+        <div class="kv-grid" id="dspInspector">
+          <div class="kv"><span>F0 / Note</span><strong id="vF0">—</strong></div>
+          <div class="kv"><span>RMS (dBFS)</span><strong id="vRms">—</strong></div>
+          <div class="kv"><span>H1 - H2</span><strong id="vH1H2">—</strong></div>
+          <div class="kv"><span>H1 - A3</span><strong id="vH1A3">—</strong></div>
+          <div class="kv"><span>Slope</span><strong id="vSlope">—</strong></div>
+          <div class="kv"><span>HNR</span><strong id="vHnr">—</strong></div>
+          <div class="kv"><span>CPP</span><strong id="vCpp">—</strong></div>
+          <div class="kv"><span>YIN Aperiod.</span><strong id="vAper">—</strong></div>
+          <div class="kv"><span>Weight</span><strong id="vWeight">—</strong></div>
+          <div class="kv"><span>Breathiness</span><strong id="vBreath">—</strong></div>
+        </div>
+      </div>
+
+      <!-- Real-Time Debug Parameter Controls -->
+      <div class="card controls-card">
+        <div class="card-header">
+          <h2>实时调参（无需重算 DSP）</h2>
+          <button id="resetParamsBtn" class="btn-link" type="button">重置</button>
+        </div>
+
+        <div class="preset-row">
+          <button class="preset-btn active" data-preset="male" type="button">男声 E4–A4</button>
+          <button class="preset-btn" data-preset="female" type="button">女声 A4–D5</button>
+          <button class="preset-btn" data-preset="low_male" type="button">男低 C4–F4</button>
+          <button class="preset-btn" data-preset="high_female" type="button">女高 B4–E5</button>
+        </div>
+
+        <div class="slider-list" id="sliderList">
+          <div class="slider-item">
+            <div class="slider-top"><label for="p1Slider">第一换声点 P1</label><span id="p1Val">E4 (64)</span></div>
+            <input id="p1Slider" type="range" min="48" max="76" step="0.5" value="64" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="p2Slider">第二换声点 P2</label><span id="p2Val">A4 (69)</span></div>
+            <input id="p2Slider" type="range" min="54" max="82" step="0.5" value="69" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="h1h2ChestSlider">H1-H2 胸声参考 (dB)</label><span id="h1h2ChestVal">1.0</span></div>
+            <input id="h1h2ChestSlider" type="range" min="-8" max="10" step="0.5" value="1" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="h1h2FalSlider">H1-H2 假声参考 (dB)</label><span id="h1h2FalVal">16.0</span></div>
+            <input id="h1h2FalSlider" type="range" min="8" max="26" step="0.5" value="16" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="hnrBreathySlider">HNR 气声阈值 (dB)</label><span id="hnrBreathyVal">9.0</span></div>
+            <input id="hnrBreathySlider" type="range" min="0" max="18" step="0.5" value="9" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="hnrCleanSlider">HNR 干净阈值 (dB)</label><span id="hnrCleanVal">21.0</span></div>
+            <input id="hnrCleanSlider" type="range" min="12" max="30" step="0.5" value="21" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="weightBiasSlider">厚重度偏置 (Weight Bias)</label><span id="weightBiasVal">0.00</span></div>
+            <input id="weightBiasSlider" type="range" min="-0.3" max="0.3" step="0.02" value="0" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="breathBiasSlider">气声偏置 (Breath Bias)</label><span id="breathBiasVal">0.00</span></div>
+            <input id="breathBiasSlider" type="range" min="-0.3" max="0.3" step="0.02" value="0" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="smoothSlider">平滑窗口 (ms)</label><span id="smoothVal">140</span></div>
+            <input id="smoothSlider" type="range" min="40" max="400" step="20" value="140" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="minSegSlider">最短分段 (ms)</label><span id="minSegVal">160</span></div>
+            <input id="minSegSlider" type="range" min="60" max="500" step="20" value="160" />
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <audio id="audioPlayer" preload="auto"></audio>
+  <script src="/static/app.js"></script>
+</body>
+</html>
