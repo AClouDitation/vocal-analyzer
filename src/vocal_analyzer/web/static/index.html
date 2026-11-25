@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vocal Analyzer · 人声声区分析调试台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <div class="brand-dot"></div>
       <div>
-        <h1>Vocal Analyzer</h1>
+        <h1>Vocal Analyzer <span id="debugModeBadge" class="debug-badge hidden">DEBUG</span></h1>
         <p class="subtitle">人声声区分析调试台 · Chest / Mix / Head / Falsetto (VST DSP Prototype)</p>
       </div>
     </div>
@@ -88,7 +88,7 @@
             <button class="tab" data-mode="tilt" type="button">频谱倾斜 (H1-H2 / A3 / Slope)</button>
             <button class="tab" data-mode="noise" type="button">周期与噪声 (HNR / CPP)</button>
           </div>
-          <span class="hint" id="featureTabHint">青线: 边缘化 · 绿线: 厚重/闭合 · 紫线: 气声 · 浅灰: 波形</span>
+          <div class="legend" id="featureLegend"></div>
         </div>
         <div class="canvas-wrap">
           <canvas id="featureCanvas" height="190"></canvas>
@@ -127,6 +127,72 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- AI Vocal Coach Diagnosis Report -->
+      <div class="card diagnosis-card">
+        <div class="card-header">
+          <div>
+            <h2>AI 声乐诊断报告 <span class="hint">（基于完整逐段声学与机能上下文 · 点击报告中的时间戳可直接跳转试听）</span></h2>
+          </div>
+          <span class="hint" id="diagKeyStatus">检测 API Key 状态...</span>
+        </div>
+
+        <div class="diag-controls">
+          <div class="diag-field">
+            <label for="diagModelSelect">模型 (Gemini)</label>
+            <select id="diagModelSelect">
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Tier 可用 · 默认)</option>
+            </select>
+          </div>
+          <div class="diag-field">
+            <label for="diagApiKeyInput">Gemini API Key（可选，留空读环境变量）</label>
+            <input id="diagApiKeyInput" type="password" placeholder="AIza...（仅存本地浏览器）" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="diag-notes-row">
+          <input
+            id="diagNotesInput"
+            type="text"
+            placeholder="可选补充：例如「这是咽音高音练习，重点帮我诊断有没有顶喉、拉大胸或换声断层」"
+          />
+          <button id="diagRunBtn" class="btn btn-primary" type="button" disabled>✨ 生成 AI 诊断报告</button>
+          <button id="diagCtxBtn" class="btn btn-secondary" type="button" disabled>查看分段上下文</button>
+          <button id="diagExportBtn" class="btn btn-ghost" type="button" disabled>导出 MD</button>
+        </div>
+
+        <div id="diagStatus" class="diag-status hidden"></div>
+
+        <details id="diagContextDetails" class="diag-context hidden">
+          <summary>发送给 LLM 的逐段详细上下文 JSON（点击展开/收起）</summary>
+          <div class="diag-context-actions">
+            <button id="diagCopyCtxBtn" class="btn btn-ghost" type="button">复制 JSON 上下文</button>
+            <span id="diagCtxStats" class="hint"></span>
+          </div>
+          <pre id="diagContextPre"></pre>
+        </details>
+
+        <details id="diagPromptDebugDetails" class="diag-debug-dropdown hidden">
+          <summary>🛠 Debug · 查看发送给 LLM 的完整 Prompt（System Instruction + User Input）</summary>
+          <div class="diag-context-actions">
+            <button id="diagCopyFullPromptBtn" class="btn btn-ghost" type="button">复制完整 Prompt</button>
+            <button id="diagRefreshPromptBtn" class="btn btn-ghost" type="button">预览当前 Prompt</button>
+            <span id="diagPromptMeta" class="hint"></span>
+          </div>
+          <div class="debug-prompt-section">
+            <div class="debug-prompt-label">system_instruction (System Prompt)</div>
+            <pre id="diagSystemPromptPre">尚未加载</pre>
+          </div>
+          <div class="debug-prompt-section">
+            <div class="debug-prompt-label">input (User Prompt + 逐段详细上下文)</div>
+            <pre id="diagUserPromptPre">尚未加载</pre>
+          </div>
+        </details>
+
+        <div id="diagReportOutput" class="diag-report empty-report">
+          加载并分析音频后，点击「✨ 生成 AI 诊断报告」，将把每个分段的音高、声区、H1–H2、HNR、CPP、边缘化、喉位、咽音与张力等详细数据发送给 Gemini 生成专业声乐诊断。
         </div>
       </div>
     </section>
@@ -280,6 +346,17 @@
           <button id="resetParamsBtn" class="btn-link" type="button">重置</button>
         </div>
 
+        <div class="auto-cal-box">
+          <div class="auto-cal-top">
+            <label class="checkbox-label">
+              <input id="autoCalToggle" type="checkbox" checked />
+              <span>预处理时自动检测 P1 / P2 / F3</span>
+            </label>
+            <button id="applyCalBtn" class="btn-link hidden" type="button">应用检测值</button>
+          </div>
+          <div id="calSummary" class="cal-summary">上传或录音后将自动估算你的换声点与基准共振峰。</div>
+        </div>
+
         <div class="preset-row">
           <button class="preset-btn active" data-preset="male" type="button">男声 E4–A4</button>
           <button class="preset-btn" data-preset="female" type="button">女声 A4–D5</button>
@@ -338,6 +415,6 @@
   </main>
 
   <audio id="audioPlayer" preload="auto"></audio>
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

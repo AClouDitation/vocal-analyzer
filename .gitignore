@@ -30,6 +30,11 @@ data/processed/
 *.aiff
 *.ogg
 
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
 # OS & Editors
 .DS_Store
 Thumbs.db

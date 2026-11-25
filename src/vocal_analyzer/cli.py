@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -11,6 +12,11 @@ import uvicorn
 
 from vocal_analyzer import __version__
 from vocal_analyzer.classifier import VOICE_PRESETS, ClassifierParams
+from vocal_analyzer.diagnosis import (
+    DEFAULT_GEMINI_MODEL,
+    build_diagnosis_context,
+    generate_vocal_diagnosis,
+)
 from vocal_analyzer.pipeline import analyze_audio
 from vocal_analyzer.registers import REGISTER_INFO, VocalRegister
 
@@ -41,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     web_parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
     web_parser.add_argument("--reload", action="store_true", help="Enable auto-reload for dev")
+    web_parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable debug UI features (e.g., full LLM prompt inspector dropdown).",
+    )
 
     # Subcommand: analyze
     analyze_parser = subparsers.add_parser(
@@ -50,15 +61,54 @@ def build_parser() -> argparse.ArgumentParser:
     analyze_parser.add_argument("audio_path", type=Path, help="Path to audio file (WAV/FLAC/MP3)")
     analyze_parser.add_argument(
         "--preset",
-        choices=tuple(VOICE_PRESETS.keys()),
-        default="male",
-        help="Voice range preset (default: male)",
+        choices=("auto", *VOICE_PRESETS.keys()),
+        default="auto",
+        help="Voice range preset or 'auto' to estimate personal P1/P2/F3 (default: auto)",
     )
     analyze_parser.add_argument(
         "--json-out",
         type=Path,
         default=None,
         help="Optional path to save full JSON analysis output.",
+    )
+
+    # Subcommand: diagnose
+    diag_parser = subparsers.add_parser(
+        "diagnose",
+        help="Generate an LLM vocal diagnosis report using Gemini.",
+    )
+    diag_parser.add_argument("audio_path", type=Path, help="Path to audio file (WAV/FLAC/MP3)")
+    diag_parser.add_argument(
+        "--preset",
+        choices=("auto", *VOICE_PRESETS.keys()),
+        default="auto",
+        help="Voice range preset or 'auto' (default: auto)",
+    )
+    diag_parser.add_argument(
+        "--model",
+        default=DEFAULT_GEMINI_MODEL,
+        help=f"Gemini model ID (default: {DEFAULT_GEMINI_MODEL})",
+    )
+    diag_parser.add_argument(
+        "--notes",
+        default="",
+        help="Optional singer goal or context notes for the vocal coach.",
+    )
+    diag_parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional path to save Markdown report (or JSON with --context-only).",
+    )
+    diag_parser.add_argument(
+        "--context-only",
+        action="store_true",
+        help="Print/save the detailed per-segment diagnosis context JSON without calling the API.",
+    )
+    diag_parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Print the full system and user prompts sent to Gemini.",
     )
 
     return parser
@@ -78,10 +128,18 @@ def _cmd_analyze(audio_path: Path, preset: str, json_out: Path | None) -> int:
     if not audio_path.exists():
         raise SystemExit(f"Audio file not found: {audio_path}")
 
-    params = ClassifierParams.from_preset(preset)
-    result = analyze_audio(audio_path, params=params)
+    auto_cal = preset == "auto"
+    params = ClassifierParams() if auto_cal else ClassifierParams.from_preset(preset)
+    result = analyze_audio(audio_path, params=params, auto_calibrate=auto_cal)
 
     print(f"File: {audio_path} ({result.duration_s:.2f}s @ {result.sample_rate} Hz)")
+    if result.calibration is not None:
+        cal = result.calibration
+        print(
+            f"Auto-Calibration: P1={cal.passaggio_1_note} ({cal.passaggio_1_midi}), "
+            f"P2={cal.passaggio_2_note} ({cal.passaggio_2_midi}), "
+            f"F3={cal.larynx_neutral_f3_hz:.0f} Hz, conf={cal.confidence * 100:.0f}%"
+        )
     print("Distribution:")
     for reg in VocalRegister:
         pct = result.distribution_pct.get(reg.value, 0.0)
@@ -110,6 +168,52 @@ def _cmd_analyze(audio_path: Path, preset: str, json_out: Path | None) -> int:
     return 0
 
 
+def _cmd_diagnose(
+    audio_path: Path,
+    preset: str,
+    model: str,
+    notes: str,
+    out: Path | None,
+    context_only: bool,
+    debug: bool = False,
+) -> int:
+    if not audio_path.exists():
+        raise SystemExit(f"Audio file not found: {audio_path}")
+
+    auto_cal = preset == "auto"
+    params = ClassifierParams() if auto_cal else ClassifierParams.from_preset(preset)
+    result = analyze_audio(audio_path, params=params, auto_calibrate=auto_cal)
+
+    if context_only:
+        ctx = build_diagnosis_context(result, filename=audio_path.name, user_notes=notes)
+        text = json.dumps(ctx, indent=2, ensure_ascii=False)
+        if out is not None:
+            out.write_text(text, "utf-8")
+            print(f"Saved diagnosis context to {out}")
+        else:
+            print(text)
+        return 0
+
+    report = generate_vocal_diagnosis(
+        result,
+        filename=audio_path.name,
+        model=model,
+        user_notes=notes,
+    )
+    if debug:
+        print("=== [DEBUG] SYSTEM INSTRUCTION ===")
+        print(report.system_instruction)
+        print("\n=== [DEBUG] USER PROMPT ===")
+        print(report.user_prompt)
+        print("\n=== DIAGNOSIS REPORT ===")
+    if out is not None:
+        out.write_text(report.report_markdown, "utf-8")
+        print(f"Saved vocal diagnosis report ({report.model}) to {out}")
+    else:
+        print(report.report_markdown)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -119,6 +223,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "web":
+        if args.debug:
+            os.environ["VOCAL_ANALYZER_DEBUG"] = "1"
         uvicorn.run(
             "vocal_analyzer.web.app:app",
             host=args.host,
@@ -129,6 +235,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "analyze":
         return _cmd_analyze(args.audio_path, args.preset, args.json_out)
+
+    if args.command == "diagnose":
+        return _cmd_diagnose(
+            args.audio_path,
+            args.preset,
+            args.model,
+            args.notes,
+            args.out,
+            args.context_only,
+            args.debug,
+        )
 
     parser.print_help()
     return 0

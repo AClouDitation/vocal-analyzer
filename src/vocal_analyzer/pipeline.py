@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from vocal_analyzer.audio import TARGET_SR, load_audio
+from vocal_analyzer.calibration import VocalCalibration, estimate_vocal_calibration
 from vocal_analyzer.classifier import (
     ClassifierParams,
     FramePrediction,
@@ -31,6 +32,7 @@ class AnalysisResult:
     segments: list[RegisterSegment]
     distribution_pct: dict[str, float]
     params: ClassifierParams
+    calibration: VocalCalibration | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -42,6 +44,7 @@ class AnalysisResult:
             "segments": [s.to_dict() for s in self.segments],
             "distribution_pct": self.distribution_pct,
             "params": self.params.to_dict(),
+            "calibration": self.calibration.to_dict() if self.calibration is not None else None,
         }
 
 
@@ -61,6 +64,7 @@ def analyze_samples(
     params: ClassifierParams | None = None,
     feature_config: FeatureConfig | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
+    auto_calibrate: bool = False,
 ) -> AnalysisResult:
     """Run full DSP extraction and register classification on mono float samples."""
     feat_cfg = feature_config or FeatureConfig(sr=sr)
@@ -69,12 +73,33 @@ def analyze_samples(
 
     def _feat_cb(frac: float, stage: str) -> None:
         if progress_cb is not None:
-            progress_cb(0.05 + 0.80 * frac, stage)
+            progress_cb(0.05 + 0.77 * frac, stage)
 
     frames = extract_features(audio, feat_cfg, progress_cb=_feat_cb if progress_cb else None)
 
     if progress_cb is not None:
-        progress_cb(0.88, "计算 6 声区分类与机能量表...")
+        progress_cb(0.84, "自动估算个人换声点 P1 / P2 与基准 F3...")
+    calibration = estimate_vocal_calibration(frames, base_params=cls_params)
+    if auto_calibrate and calibration.confidence > 0.0:
+        cls_params = ClassifierParams(
+            passaggio_1_midi=calibration.passaggio_1_midi,
+            passaggio_2_midi=calibration.passaggio_2_midi,
+            larynx_neutral_f3_hz=calibration.larynx_neutral_f3_hz,
+            h1_h2_chest_db=cls_params.h1_h2_chest_db,
+            h1_h2_falsetto_db=cls_params.h1_h2_falsetto_db,
+            hnr_breathy_db=cls_params.hnr_breathy_db,
+            hnr_clean_db=cls_params.hnr_clean_db,
+            cpp_breathy_db=cls_params.cpp_breathy_db,
+            cpp_clean_db=cls_params.cpp_clean_db,
+            weight_bias=cls_params.weight_bias,
+            breathiness_bias=cls_params.breathiness_bias,
+            smoothing_ms=cls_params.smoothing_ms,
+            min_segment_ms=cls_params.min_segment_ms,
+            hop_ms=cls_params.hop_ms,
+        )
+
+    if progress_cb is not None:
+        progress_cb(0.89, "计算 6 声区分类与机能量表...")
     predictions, segments = classify_frames(frames, cls_params)
     distribution = summarize_distribution(segments)
 
@@ -94,6 +119,7 @@ def analyze_samples(
         segments=segments,
         distribution_pct=distribution,
         params=cls_params,
+        calibration=calibration,
     )
 
 
@@ -101,6 +127,7 @@ def analyze_audio(
     source: Path | str | bytes,
     params: ClassifierParams | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
+    auto_calibrate: bool = False,
 ) -> AnalysisResult:
     """Load audio from path or bytes and run full vocal register analysis."""
     if progress_cb is not None:
@@ -116,6 +143,7 @@ def analyze_audio(
         sr=sr,
         params=params,
         progress_cb=_inner_cb if progress_cb else None,
+        auto_calibrate=auto_calibrate,
     )
 
 
@@ -136,4 +164,5 @@ def reclassify_analysis(
         segments=segments,
         distribution_pct=distribution,
         params=params,
+        calibration=result.calibration,
     )

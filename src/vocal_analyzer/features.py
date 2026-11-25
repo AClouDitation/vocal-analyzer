@@ -320,16 +320,27 @@ def _estimate_formants_lpc(
     mags = np.abs(roots)
     bws = -(eff_sr / math.pi) * np.log(np.clip(mags, 1e-6, 0.9999))
 
-    # Keep valid vocal tract resonances
-    valid = [
-        float(f)
+    # Keep valid vocal tract resonances and assign F1/F2/F3 by physiological frequency bands
+    # so a missed F1 cannot shift F4 (~3600-4500 Hz) into F3.
+    candidates = sorted(
+        (float(f), float(bw))
         for f, bw in zip(freqs, bws, strict=True)
-        if 200.0 <= f <= 4600.0 and bw < 650.0
-    ]
-    valid.sort()
-    f1 = valid[0] if len(valid) >= 1 else None
-    f2 = valid[1] if len(valid) >= 2 else None
-    f3 = valid[2] if len(valid) >= 3 else None
+        if 200.0 <= f <= 4200.0 and bw < 650.0
+    )
+
+    f1: float | None = None
+    f2: float | None = None
+    f3: float | None = None
+
+    for f, _ in candidates:
+        if f1 is None and 220.0 <= f <= 1050.0:
+            f1 = f
+        elif f2 is None and 800.0 <= f <= 2450.0 and (f1 is None or f >= f1 + 200.0):
+            f2 = f
+        elif f3 is None and 2000.0 <= f <= 3500.0 and (f2 is None or f >= f2 + 280.0):
+            f3 = f
+            break
+
     return f1, f2, f3
 
 

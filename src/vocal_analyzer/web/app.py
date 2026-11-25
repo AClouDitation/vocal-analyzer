@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import threading
 import uuid
 from collections import OrderedDict
@@ -24,6 +26,15 @@ from vocal_analyzer.classifier import (
     TWANG_SCALE_LEVELS,
     VOICE_PRESETS,
     ClassifierParams,
+)
+from vocal_analyzer.diagnosis import (
+    DEFAULT_GEMINI_MODEL,
+    GEMINI_MODEL_OPTIONS,
+    VOCAL_COACH_SYSTEM_PROMPT,
+    build_diagnosis_context,
+    build_user_prompt,
+    generate_vocal_diagnosis,
+    resolve_gemini_api_key,
 )
 from vocal_analyzer.pipeline import AnalysisResult, analyze_samples, reclassify_analysis
 from vocal_analyzer.registers import REGISTER_INFO, VocalRegister
@@ -65,6 +76,12 @@ class ClassifierParamsSchema(BaseModel):
         )
 
 
+class DiagnosisRequestSchema(BaseModel):
+    model: str = Field(default=DEFAULT_GEMINI_MODEL, min_length=2, max_length=120)
+    api_key: str | None = Field(default=None)
+    user_notes: str = Field(default="", max_length=1000)
+
+
 @dataclass
 class _SessionEntry:
     filename: str
@@ -85,7 +102,12 @@ class _JobState:
 MAX_CACHED_JOBS = 16
 
 
-def create_app() -> FastAPI:
+def _env_debug_enabled() -> bool:
+    return os.getenv("VOCAL_ANALYZER_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def create_app(debug: bool | None = None) -> FastAPI:
+    debug_enabled = _env_debug_enabled() if debug is None else debug
     app = FastAPI(title="Vocal Analyzer Debug Workbench", version=__version__)
     sessions: OrderedDict[str, _SessionEntry] = OrderedDict()
     jobs: OrderedDict[str, _JobState] = OrderedDict()
@@ -121,12 +143,16 @@ def create_app() -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+        return FileResponse(
+            STATIC_DIR / "index.html",
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/api/meta")
     async def get_meta() -> dict[str, object]:
         return {
             "version": __version__,
+            "debug": debug_enabled,
             "registers": [REGISTER_INFO[r].to_dict() for r in VocalRegister],
             "edge_scale": list(EDGE_SCALE_LEVELS),
             "larynx_scale": list(LARYNX_SCALE_LEVELS),
@@ -134,13 +160,21 @@ def create_app() -> FastAPI:
             "tension_scale": list(TENSION_SCALE_LEVELS),
             "presets": VOICE_PRESETS,
             "default_params": ClassifierParams().to_dict(),
+            "gemini": {
+                "default_model": DEFAULT_GEMINI_MODEL,
+                "models": list(GEMINI_MODEL_OPTIONS),
+                "has_server_api_key": bool(resolve_gemini_api_key()),
+            },
         }
 
     @app.post("/api/demo")
-    async def run_demo(params: ClassifierParamsSchema | None = None) -> dict[str, object]:
+    async def run_demo(
+        params: ClassifierParamsSchema | None = None,
+        auto_calibrate: bool = True,
+    ) -> dict[str, object]:
         audio, sr = generate_demo_vocal(sr=TARGET_SR)
         cls_params = params.to_dataclass() if params is not None else ClassifierParams()
-        result = analyze_samples(audio, sr=sr, params=cls_params)
+        result = analyze_samples(audio, sr=sr, params=cls_params, auto_calibrate=auto_calibrate)
         wav_bytes = audio_to_wav_bytes(audio, sr=sr)
         session_id = _store_session("demo_6_registers.wav", wav_bytes, result)
         return {
@@ -154,6 +188,7 @@ def create_app() -> FastAPI:
     async def analyze_upload(
         file: Annotated[UploadFile, File()],
         params_json: Annotated[str | None, Form()] = None,
+        auto_calibrate: Annotated[bool, Form()] = True,
     ) -> dict[str, object]:
         raw = await file.read()
         if not raw:
@@ -178,7 +213,7 @@ def create_app() -> FastAPI:
                 ),
             ) from exc
 
-        result = analyze_samples(audio, sr=sr, params=cls_params)
+        result = analyze_samples(audio, sr=sr, params=cls_params, auto_calibrate=auto_calibrate)
         wav_bytes = audio_to_wav_bytes(audio, sr=sr)
         filename = file.filename or "recording.wav"
         session_id = _store_session(filename, wav_bytes, result)
@@ -190,7 +225,10 @@ def create_app() -> FastAPI:
         }
 
     @app.post("/api/jobs/demo")
-    async def start_demo_job(params: ClassifierParamsSchema | None = None) -> dict[str, object]:
+    async def start_demo_job(
+        params: ClassifierParamsSchema | None = None,
+        auto_calibrate: bool = True,
+    ) -> dict[str, object]:
         cls_params = params.to_dataclass() if params is not None else ClassifierParams()
         job = _create_job("生成 6 声区测试音...")
 
@@ -203,6 +241,7 @@ def create_app() -> FastAPI:
                     sr=sr,
                     params=cls_params,
                     progress_cb=lambda frac, st: _update_job(job, 10.0 + 84.0 * frac, st),
+                    auto_calibrate=auto_calibrate,
                 )
                 _update_job(job, 96.0, "编码播放音频 (WAV)...")
                 wav_bytes = audio_to_wav_bytes(audio, sr=sr)
@@ -229,6 +268,7 @@ def create_app() -> FastAPI:
     async def start_analyze_job(
         file: Annotated[UploadFile, File()],
         params_json: Annotated[str | None, Form()] = None,
+        auto_calibrate: Annotated[bool, Form()] = True,
     ) -> dict[str, object]:
         raw = await file.read()
         if not raw:
@@ -261,6 +301,7 @@ def create_app() -> FastAPI:
                     sr=sr,
                     params=cls_params,
                     progress_cb=lambda frac, st: _update_job(job, 12.0 + 82.0 * frac, st),
+                    auto_calibrate=auto_calibrate,
                 )
                 _update_job(job, 96.0, "编码播放音频 (WAV)...")
                 wav_bytes = audio_to_wav_bytes(audio, sr=sr)
@@ -316,6 +357,57 @@ def create_app() -> FastAPI:
             "audio_url": f"/api/sessions/{session_id}/audio",
             "analysis": updated.to_dict(),
         }
+
+    @app.get("/api/sessions/{session_id}/diagnosis-context")
+    async def get_session_diagnosis_context(
+        session_id: str,
+        user_notes: str = "",
+        model: str = DEFAULT_GEMINI_MODEL,
+    ) -> dict[str, object]:
+        entry = sessions.get(session_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Session not found or expired.")
+        ctx = build_diagnosis_context(
+            entry.result,
+            filename=entry.filename,
+            user_notes=user_notes,
+        )
+        payload: dict[str, object] = {"session_id": session_id, "context": ctx}
+        if debug_enabled:
+            payload["debug_prompt"] = {
+                "model": model,
+                "temperature": 0.4,
+                "store": False,
+                "system_instruction": VOCAL_COACH_SYSTEM_PROMPT,
+                "input": build_user_prompt(ctx),
+            }
+        return payload
+
+    @app.post("/api/sessions/{session_id}/diagnose")
+    async def diagnose_session(
+        session_id: str,
+        req: DiagnosisRequestSchema,
+    ) -> dict[str, object]:
+        entry = sessions.get(session_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Session not found or expired.")
+        try:
+            report = await asyncio.to_thread(
+                generate_vocal_diagnosis,
+                result=entry.result,
+                filename=entry.filename,
+                model=req.model,
+                api_key=req.api_key,
+                user_notes=req.user_notes,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gemini API 调用失败 (model={req.model}): {exc}",
+            ) from exc
+        return report.to_dict(include_debug_prompt=debug_enabled)
 
     @app.get("/api/sessions/{session_id}/audio")
     async def get_session_audio(session_id: str) -> Response:

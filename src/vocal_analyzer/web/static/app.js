@@ -14,6 +14,10 @@
     sessionId: null,
     filename: null,
     analysis: null,
+    lastReportMarkdown: "",
+    lastDiagContext: null,
+    lastDebugPrompt: null,
+    debugEnabled: false,
     featureMode: "axes",
     cursorTime: 0,
     hoverTime: null,
@@ -42,6 +46,29 @@
   const progressMetaEl = document.getElementById("progressMeta");
   const progressFillEl = document.getElementById("progressFill");
   const audioEl = document.getElementById("audioPlayer");
+  const autoCalToggle = document.getElementById("autoCalToggle");
+  const applyCalBtn = document.getElementById("applyCalBtn");
+  const calSummaryEl = document.getElementById("calSummary");
+  const diagModelSelect = document.getElementById("diagModelSelect");
+  const diagApiKeyInput = document.getElementById("diagApiKeyInput");
+  const diagNotesInput = document.getElementById("diagNotesInput");
+  const diagRunBtn = document.getElementById("diagRunBtn");
+  const diagCtxBtn = document.getElementById("diagCtxBtn");
+  const diagExportBtn = document.getElementById("diagExportBtn");
+  const diagKeyStatusEl = document.getElementById("diagKeyStatus");
+  const diagStatusEl = document.getElementById("diagStatus");
+  const diagContextDetails = document.getElementById("diagContextDetails");
+  const diagContextPre = document.getElementById("diagContextPre");
+  const diagCopyCtxBtn = document.getElementById("diagCopyCtxBtn");
+  const diagCtxStatsEl = document.getElementById("diagCtxStats");
+  const diagReportOutput = document.getElementById("diagReportOutput");
+  const debugModeBadge = document.getElementById("debugModeBadge");
+  const diagPromptDebugDetails = document.getElementById("diagPromptDebugDetails");
+  const diagCopyFullPromptBtn = document.getElementById("diagCopyFullPromptBtn");
+  const diagRefreshPromptBtn = document.getElementById("diagRefreshPromptBtn");
+  const diagPromptMetaEl = document.getElementById("diagPromptMeta");
+  const diagSystemPromptPre = document.getElementById("diagSystemPromptPre");
+  const diagUserPromptPre = document.getElementById("diagUserPromptPre");
   const currentTimeEl = document.getElementById("currentTime");
   const totalTimeEl = document.getElementById("totalTime");
   const fileNameLabel = document.getElementById("fileNameLabel");
@@ -87,7 +114,7 @@
   const pitchCanvas = document.getElementById("pitchCanvas");
   const featureCanvas = document.getElementById("featureCanvas");
   const xyCanvas = document.getElementById("xyCanvas");
-  const featureTabHint = document.getElementById("featureTabHint");
+  const featureLegendEl = document.getElementById("featureLegend");
 
   // Offscreen static chart caches so 60fps playback only blits & draws playhead (O(1))
   const layers = {
@@ -277,6 +304,29 @@
     });
 
     applyParamsToSliders(state.meta.default_params);
+
+    state.debugEnabled = Boolean(state.meta.debug);
+    debugModeBadge.classList.toggle("hidden", !state.debugEnabled);
+    diagPromptDebugDetails.classList.toggle("hidden", !state.debugEnabled);
+
+    // Populate Gemini model dropdown & key indicator
+    if (state.meta.gemini) {
+      diagModelSelect.innerHTML = "";
+      (state.meta.gemini.models || []).forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.label || m.id;
+        diagModelSelect.appendChild(opt);
+      });
+      if (state.meta.gemini.default_model) {
+        diagModelSelect.value = state.meta.gemini.default_model;
+      }
+      diagKeyStatusEl.textContent = state.meta.gemini.has_server_api_key
+        ? "✓ 服务端已配置 GEMINI_API_KEY"
+        : "未检测到环境变量 GEMINI_API_KEY（可在下方直接填写）";
+    }
+    const savedKey = localStorage.getItem("vocal_analyzer_gemini_key");
+    if (savedKey) diagApiKeyInput.value = savedKey;
   }
 
   function applySessionPayload(payload) {
@@ -292,6 +342,32 @@
     currentTimeEl.textContent = "0.00s";
     playBtn.disabled = false;
     exportBtn.disabled = false;
+    diagRunBtn.disabled = false;
+    diagCtxBtn.disabled = false;
+    state.lastReportMarkdown = "";
+    state.lastDiagContext = null;
+    state.lastDebugPrompt = null;
+    diagExportBtn.disabled = true;
+    diagContextDetails.classList.add("hidden");
+    diagStatusEl.classList.add("hidden");
+    if (state.debugEnabled) {
+      diagPromptDebugDetails.open = false;
+      diagSystemPromptPre.textContent = "点击「预览当前 Prompt」或「生成 AI 诊断报告」查看完整发送内容。";
+      diagUserPromptPre.textContent = "尚未加载";
+      diagPromptMetaEl.textContent = "";
+    }
+    diagReportOutput.classList.add("empty-report");
+    diagReportOutput.textContent =
+      `已就绪（共 ${payload.analysis.segments.length} 个分段）。点击「✨ 生成 AI 诊断报告」调用 ${diagModelSelect.value || "gemini-3.5-flash-lite"} 生成详细诊断。`;
+
+    // Sync sliders to the actual params used (including auto-calibrated P1/P2/F3)
+    if (payload.analysis.params) {
+      applyParamsToSliders(payload.analysis.params);
+      if (autoCalToggle.checked) {
+        document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
+      }
+    }
+    renderCalibrationSummary(payload.analysis.calibration);
 
     if (audioEl.getAttribute("data-url") !== payload.audio_url) {
       audioEl.src = payload.audio_url;
@@ -304,6 +380,22 @@
     updateEdgeAverage();
     rebuildAllLayers();
     updateInspectorAtTime(0, true);
+  }
+
+  function renderCalibrationSummary(cal) {
+    if (!cal) {
+      calSummaryEl.textContent = "上传或录音后将自动估算你的换声点与基准共振峰。";
+      applyCalBtn.classList.add("hidden");
+      return;
+    }
+    const confPct = Math.round((cal.confidence || 0) * 100);
+    const modeTag = cal.method === "transition" ? "声学过渡检测" : cal.method === "tessitura_formant" ? "音域+F3估算" : "默认回退";
+    calSummaryEl.innerHTML =
+      `<strong>P1 ${cal.passaggio_1_note}</strong> (${cal.passaggio_1_midi.toFixed(1)}) · ` +
+      `<strong>P2 ${cal.passaggio_2_note}</strong> (${cal.passaggio_2_midi.toFixed(1)}) · ` +
+      `<strong>F3 ${Math.round(cal.larynx_neutral_f3_hz)} Hz</strong> · ` +
+      `置信度 <strong>${confPct}%</strong> (${modeTag})<br/>${cal.reason}`;
+    applyCalBtn.classList.toggle("hidden", cal.confidence <= 0);
   }
 
   function updateEdgeAverage() {
@@ -329,7 +421,8 @@
     setBusy(true);
     showProgress(2, "启动 6 声区测试音任务...", startMs);
     try {
-      const res = await fetch("/api/jobs/demo", {
+      const autoCal = autoCalToggle.checked ? "true" : "false";
+      const res = await fetch(`/api/jobs/demo?auto_calibrate=${autoCal}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(getCurrentParams()),
@@ -381,6 +474,7 @@
     const form = new FormData();
     form.append("file", fileOrBlob, filename);
     form.append("params_json", JSON.stringify(getCurrentParams()));
+    form.append("auto_calibrate", autoCalToggle.checked ? "true" : "false");
 
     try {
       const { job_id } = await postFormWithUploadProgress("/api/jobs/analyze", form, (frac) => {
@@ -1181,21 +1275,55 @@
     }
   });
 
-  // Feature tabs
-  const TAB_HINTS = {
-    axes: "青线: 边缘化 · 绿线: 厚重/闭合 · 紫线: 气声 · 浅灰: 波形",
-    edge: "亮青线: 边缘化程度 (L1–L5 分区) · 淡紫线: 气声度（气声过高会压低有效边缘化）",
-    phys: "天蓝线: 喉位高低 (虚线为中立) · 金橙线: 咽音 Twang · 红线: 声带张力",
-    tilt: "橙线: H1-H2 · 蓝线: H1-A3 · 黄线: -Slope (dB/oct)（越低越厚重/胸声）",
-    noise: "蓝线: HNR (dB) · 红线: CPP (dB)（越低越漏气/偏假声）",
+  // Feature tabs with color-swatch legends
+  const TAB_LEGENDS = {
+    axes: [
+      { color: "#22c55e", label: "闭合/厚重度 (Weight)" },
+      { color: "#a855f7", label: "气声度 (Breathiness)" },
+      { color: "#06b6d4", label: "边缘化程度 (Edge)" },
+      { color: "rgba(148,163,184,0.45)", label: "波形包络" },
+    ],
+    edge: [
+      { color: "#22d3ee", label: "边缘化曲线" },
+      { color: "rgba(168,85,247,0.7)", label: "气声参考" },
+      { color: "#ef4444", label: "L1" },
+      { color: "#f97316", label: "L2" },
+      { color: "#eab308", label: "L3" },
+      { color: "#14b8a6", label: "L4" },
+      { color: "#06b6d4", label: "L5" },
+    ],
+    phys: [
+      { color: "#38bdf8", label: "喉位高低 (虚线=中立)" },
+      { color: "#f59e0b", label: "咽音 Twang" },
+      { color: "#ef4444", label: "声带张力" },
+    ],
+    tilt: [
+      { color: "#f97316", label: "H1–H2 (dB)" },
+      { color: "#38bdf8", label: "H1–A3 (dB)" },
+      { color: "#eab308", label: "-Slope (dB/oct)" },
+    ],
+    noise: [
+      { color: "#38bdf8", label: "HNR (dB)" },
+      { color: "#f43f5e", label: "CPP (dB)" },
+    ],
   };
+
+  function renderFeatureLegend(mode) {
+    const items = TAB_LEGENDS[mode] || [];
+    featureLegendEl.innerHTML = items
+      .map(
+        (it) =>
+          `<span class="legend-item"><span class="legend-swatch" style="background:${it.color}"></span>${it.label}</span>`
+      )
+      .join("");
+  }
 
   document.querySelectorAll("#featureTabs .tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll("#featureTabs .tab").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.featureMode = btn.dataset.mode;
-      featureTabHint.textContent = TAB_HINTS[state.featureMode];
+      renderFeatureLegend(state.featureMode);
       rebuildFeatureLayer();
       blitTimelineOverlay(featureCanvas, layers.feature, 14, 20);
     });
@@ -1222,9 +1350,23 @@
     el.addEventListener("input", scheduleReclassify);
   });
 
+  applyCalBtn.addEventListener("click", () => {
+    const cal = state.analysis?.calibration;
+    if (!cal) return;
+    sliders.passaggio_1_midi.value = String(cal.passaggio_1_midi);
+    sliders.passaggio_2_midi.value = String(cal.passaggio_2_midi);
+    sliders.larynx_neutral_f3_hz.value = String(cal.larynx_neutral_f3_hz);
+    document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
+    scheduleReclassify();
+  });
+
   document.getElementById("resetParamsBtn").addEventListener("click", () => {
     if (!state.meta) return;
     applyParamsToSliders(state.meta.default_params);
+
+    state.debugEnabled = Boolean(state.meta.debug);
+    debugModeBadge.classList.toggle("hidden", !state.debugEnabled);
+    diagPromptDebugDetails.classList.toggle("hidden", !state.debugEnabled);
     document.querySelectorAll(".preset-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.preset === "male");
     });
@@ -1339,6 +1481,225 @@
 
   recordBtn.addEventListener("click", toggleRecording);
 
+  // ---- AI Vocal Diagnosis Report (Gemini) ----
+  function escapeHtml(s) {
+    return s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderMarkdownWithTimestamps(md) {
+    const lines = md.split(/\r?\n/);
+    const out = [];
+    let inList = false;
+
+    const formatInline = (text) => {
+      let html = escapeHtml(text);
+      html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+      html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      // Turn timestamps like 150.20s or 12.5s into clickable seek buttons
+      html = html.replace(
+        /(^|[^\w.])(\d{1,4}(?:\.\d{1,2})?)s\b/g,
+        '$1<button type="button" class="ts-link" data-seek="$2">$2s</button>'
+      );
+      return html;
+    };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd();
+      if (/^###\s+/.test(line)) {
+        if (inList) { out.push("</ul>"); inList = false; }
+        out.push(`<h3>${formatInline(line.replace(/^###\s+/, ""))}</h3>`);
+      } else if (/^##\s+/.test(line)) {
+        if (inList) { out.push("</ul>"); inList = false; }
+        out.push(`<h2>${formatInline(line.replace(/^##\s+/, ""))}</h2>`);
+      } else if (/^#\s+/.test(line)) {
+        if (inList) { out.push("</ul>"); inList = false; }
+        out.push(`<h1>${formatInline(line.replace(/^#\s+/, ""))}</h1>`);
+      } else if (/^\s*[-*]\s+/.test(line)) {
+        if (!inList) { out.push("<ul>"); inList = true; }
+        out.push(`<li>${formatInline(line.replace(/^\s*[-*]\s+/, ""))}</li>`);
+      } else if (/^\s*\d+\.\s+/.test(line)) {
+        if (!inList) { out.push("<ul>"); inList = true; }
+        out.push(`<li>${formatInline(line.replace(/^\s*\d+\.\s+/, ""))}</li>`);
+      } else if (line.trim() === "") {
+        if (inList) { out.push("</ul>"); inList = false; }
+      } else {
+        if (inList) { out.push("</ul>"); inList = false; }
+        out.push(`<p>${formatInline(line)}</p>`);
+      }
+    }
+    if (inList) out.push("</ul>");
+    return out.join("\n");
+  }
+
+  function setDiagStatus(msg, isError = false) {
+    if (!msg) {
+      diagStatusEl.classList.add("hidden");
+      return;
+    }
+    diagStatusEl.textContent = msg;
+    diagStatusEl.classList.toggle("error", isError);
+    diagStatusEl.classList.remove("hidden");
+  }
+
+  diagApiKeyInput.addEventListener("change", () => {
+    const val = diagApiKeyInput.value.trim();
+    if (val) localStorage.setItem("vocal_analyzer_gemini_key", val);
+    else localStorage.removeItem("vocal_analyzer_gemini_key");
+  });
+
+  diagReportOutput.addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".ts-link");
+    if (!btn) return;
+    const sec = parseFloat(btn.dataset.seek);
+    if (!Number.isNaN(sec)) {
+      seekTo(sec, true);
+    }
+  });
+
+  function renderDebugPrompt(debugPrompt) {
+    if (!state.debugEnabled || !debugPrompt) return;
+    state.lastDebugPrompt = debugPrompt;
+    const sys = debugPrompt.system_instruction || "";
+    const inp = debugPrompt.input || "";
+    const totalChars = sys.length + inp.length;
+    diagSystemPromptPre.textContent = sys;
+    diagUserPromptPre.textContent = inp;
+    diagPromptMetaEl.textContent =
+      `model=${debugPrompt.model} · temp=${debugPrompt.temperature} · store=${debugPrompt.store} · 共 ${totalChars.toLocaleString()} 字符`;
+    diagPromptDebugDetails.classList.remove("hidden");
+  }
+
+  async function fetchContextAndDebugPrompt(openContext = true, openDebugPrompt = false) {
+    if (!state.sessionId) return;
+    const notes = encodeURIComponent(diagNotesInput.value.trim());
+    const model = encodeURIComponent(diagModelSelect.value || "gemini-3.5-flash-lite");
+    const res = await fetch(
+      `/api/sessions/${state.sessionId}/diagnosis-context?user_notes=${notes}&model=${model}`
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "获取上下文失败");
+    state.lastDiagContext = data.context;
+    const pretty = JSON.stringify(data.context, null, 2);
+    diagContextPre.textContent = pretty;
+    diagCtxStatsEl.textContent = `${data.context.segments.length} 个分段 · ${(pretty.length / 1024).toFixed(1)} KB JSON`;
+    if (openContext) {
+      diagContextDetails.classList.remove("hidden");
+      diagContextDetails.open = true;
+    }
+    if (data.debug_prompt) {
+      renderDebugPrompt(data.debug_prompt);
+      if (openDebugPrompt) diagPromptDebugDetails.open = true;
+    }
+  }
+
+  diagCtxBtn.addEventListener("click", async () => {
+    try {
+      await fetchContextAndDebugPrompt(true, false);
+    } catch (err) {
+      setDiagStatus(`加载分段上下文失败: ${err.message}`, true);
+    }
+  });
+
+  diagRefreshPromptBtn.addEventListener("click", async () => {
+    try {
+      await fetchContextAndDebugPrompt(false, true);
+    } catch (err) {
+      setDiagStatus(`预览 Prompt 失败: ${err.message}`, true);
+    }
+  });
+
+  diagPromptDebugDetails.addEventListener("toggle", async () => {
+    if (diagPromptDebugDetails.open && state.sessionId && !state.lastDebugPrompt) {
+      try {
+        await fetchContextAndDebugPrompt(false, true);
+      } catch (err) {
+        setDiagStatus(`加载 Prompt 失败: ${err.message}`, true);
+      }
+    }
+  });
+
+  diagCopyFullPromptBtn.addEventListener("click", async () => {
+    if (!state.lastDebugPrompt) return;
+    const fullText =
+      `=== SYSTEM INSTRUCTION ===\n${state.lastDebugPrompt.system_instruction}\n\n` +
+      `=== USER INPUT ===\n${state.lastDebugPrompt.input}`;
+    try {
+      await navigator.clipboard.writeText(fullText);
+      setDiagStatus("已复制完整 Prompt（System + User）到剪贴板。");
+    } catch {
+      setDiagStatus("复制失败，请手动选中复制。", true);
+    }
+  });
+
+  diagCopyCtxBtn.addEventListener("click", async () => {
+    if (!state.lastDiagContext) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(state.lastDiagContext, null, 2));
+      setDiagStatus("已复制完整分段上下文 JSON 到剪贴板。");
+    } catch {
+      setDiagStatus("复制失败，请手动选中上方 JSON 复制。", true);
+    }
+  });
+
+  diagRunBtn.addEventListener("click", async () => {
+    if (!state.sessionId) return;
+    const model = diagModelSelect.value || "gemini-3.5-flash-lite";
+    const apiKey = diagApiKeyInput.value.trim() || null;
+    const userNotes = diagNotesInput.value.trim();
+
+    const startMs = performance.now();
+    diagRunBtn.disabled = true;
+    diagRunBtn.textContent = "⏳ 正在调用 Gemini 诊断...";
+    setDiagStatus(`正在将 ${state.analysis.segments.length} 个分段的详细声学与机能数据发送给 ${model}...`);
+
+    try {
+      const res = await fetch(`/api/sessions/${state.sessionId}/diagnose`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model, api_key: apiKey, user_notes: userNotes }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "诊断生成失败");
+
+      state.lastReportMarkdown = data.report_markdown;
+      state.lastDiagContext = data.context;
+      diagReportOutput.classList.remove("empty-report");
+      diagReportOutput.innerHTML = renderMarkdownWithTimestamps(data.report_markdown);
+      diagExportBtn.disabled = false;
+
+      const pretty = JSON.stringify(data.context, null, 2);
+      diagContextPre.textContent = pretty;
+      diagCtxStatsEl.textContent = `${data.segment_count} 个分段 · ${(pretty.length / 1024).toFixed(1)} KB JSON`;
+      diagContextDetails.classList.remove("hidden");
+      if (data.debug_prompt) {
+        renderDebugPrompt(data.debug_prompt);
+      }
+
+      const sec = ((performance.now() - startMs) / 1000).toFixed(1);
+      setDiagStatus(`✓ 诊断完成（模型：${data.model}，分析 ${data.segment_count} 个分段，耗时 ${sec}s）。点击报告中的蓝色时间戳可直接跳转试听！`);
+    } catch (err) {
+      setDiagStatus(`生成诊断失败：${err.message}`, true);
+    } finally {
+      diagRunBtn.disabled = false;
+      diagRunBtn.textContent = "✨ 生成 AI 诊断报告";
+    }
+  });
+
+  diagExportBtn.addEventListener("click", () => {
+    if (!state.lastReportMarkdown) return;
+    const blob = new Blob([state.lastReportMarkdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(state.filename || "vocal").replace(/\.[^.]+$/, "")}_diagnosis.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
   bindTimelineCanvas(pitchCanvas);
   bindTimelineCanvas(featureCanvas);
   window.addEventListener("resize", () => {
@@ -1347,6 +1708,7 @@
   });
 
   initMeta().then(() => {
+    renderFeatureLegend(state.featureMode);
     rebuildAllLayers();
   });
 })();

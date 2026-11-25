@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 
-class VocalRegister(str, Enum):
+class VocalRegister(StrEnum):
     """Target singing registers / voice qualities."""
 
     CHEST = "chest"

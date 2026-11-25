@@ -3,10 +3,12 @@ name = "vocal-analyzer"
 version = "0.1.0"
 description = "Analyze vocal recordings to classify singing registers (chest, falsetto, head, light/balanced/strong mix)."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
+    "google-genai>=3.5.0",
     "numpy>=1.26",
+    "python-dotenv>=1.0",
     "python-multipart>=0.0.18",
     "scipy>=1.13",
     "soundfile>=0.12",
@@ -32,7 +34,7 @@ packages = ["src/vocal_analyzer"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
