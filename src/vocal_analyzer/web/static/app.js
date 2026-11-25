@@ -17,8 +17,10 @@
     featureMode: "axes",
     cursorTime: 0,
     hoverTime: null,
+    lastInspectorIdx: -1,
     isPlaying: false,
     rafId: null,
+    resizeTimer: null,
     reclassifyTimer: null,
     recording: false,
     recContext: null,
@@ -35,6 +37,10 @@
   const exportBtn = document.getElementById("exportBtn");
   const playBtn = document.getElementById("playBtn");
   const statusBar = document.getElementById("statusBar");
+  const progressBarWrap = document.getElementById("progressBarWrap");
+  const progressStageEl = document.getElementById("progressStage");
+  const progressMetaEl = document.getElementById("progressMeta");
+  const progressFillEl = document.getElementById("progressFill");
   const audioEl = document.getElementById("audioPlayer");
   const currentTimeEl = document.getElementById("currentTime");
   const totalTimeEl = document.getElementById("totalTime");
@@ -46,6 +52,26 @@
     L4: { zh: "L4 高度边缘化", color: "#14b8a6", desc: "声带轻薄边缘清晰闭合，无明显漏气（弱混/轻混）" },
     L5: { zh: "L5 极致边缘化", color: "#06b6d4", desc: "高纯净度声带边缘振动，声芯集中（头声/轻机能）" },
     AIRY: { zh: "⚠ 漏气未闭", color: "#a855f7", desc: "声带虽薄但声门漏气较多，属于假声/气声，非有效边缘化" },
+  };
+
+  const LARYNX_META = {
+    LOW: { zh: "低喉位", short: "低", color: "#38bdf8" },
+    NEUTRAL: { zh: "中立喉位", short: "中", color: "#22c55e" },
+    HIGH: { zh: "高喉位", short: "高", color: "#f97316" },
+  };
+
+  const TWANG_META = {
+    NONE: { zh: "无/极弱", color: "#64748b" },
+    LIGHT: { zh: "轻度咽音", color: "#eab308" },
+    MODERATE: { zh: "中度咽音", color: "#f59e0b" },
+    STRONG: { zh: "强Twang", color: "#f97316" },
+  };
+
+  const TENSION_META = {
+    RELAXED: { zh: "松弛", color: "#38bdf8" },
+    BALANCED: { zh: "适中张力", color: "#22c55e" },
+    FIRM: { zh: "较强张力", color: "#eab308" },
+    PRESSED: { zh: "紧绷预警", color: "#ef4444" },
   };
 
   const liveRegisterBadge = document.getElementById("liveRegisterBadge");
@@ -63,9 +89,55 @@
   const xyCanvas = document.getElementById("xyCanvas");
   const featureTabHint = document.getElementById("featureTabHint");
 
+  // Offscreen static chart caches so 60fps playback only blits & draws playhead (O(1))
+  const layers = {
+    pitch: { canvas: document.createElement("canvas"), w: 0, h: 0, dpr: 1 },
+    feature: { canvas: document.createElement("canvas"), w: 0, h: 0, dpr: 1 },
+    xy: { canvas: document.createElement("canvas"), w: 0, h: 0, dpr: 1 },
+  };
+
+  // Cached inspector DOM elements (avoid repeated getElementById during playback)
+  const dom = {
+    inspectorTime: document.getElementById("inspectorTime"),
+    vF0: document.getElementById("vF0"),
+    vRms: document.getElementById("vRms"),
+    vH1H2: document.getElementById("vH1H2"),
+    vH1A3: document.getElementById("vH1A3"),
+    vSlope: document.getElementById("vSlope"),
+    vHnr: document.getElementById("vHnr"),
+    vCpp: document.getElementById("vCpp"),
+    vAper: document.getElementById("vAper"),
+    vWeight: document.getElementById("vWeight"),
+    vBreath: document.getElementById("vBreath"),
+    vEdge: document.getElementById("vEdge"),
+    vCoreDb: document.getElementById("vCoreDb"),
+    vTwangDb: document.getElementById("vTwangDb"),
+    vF3: document.getElementById("vF3"),
+    formantSummary: document.getElementById("formantSummary"),
+    larynxPill: document.getElementById("larynxPill"),
+    larynxNeedle: document.getElementById("larynxNeedle"),
+    twangPill: document.getElementById("twangPill"),
+    twangFill: document.getElementById("twangFill"),
+    tensionPill: document.getElementById("tensionPill"),
+    tensionNeedle: document.getElementById("tensionNeedle"),
+    edgePctValue: document.getElementById("edgePctValue"),
+    edgeLevelPill: document.getElementById("edgeLevelPill"),
+    edgeNeedle: document.getElementById("edgeNeedle"),
+    edgeDesc: document.getElementById("edgeDesc"),
+    edgeThinFill: document.getElementById("edgeThinFill"),
+    edgeThinVal: document.getElementById("edgeThinVal"),
+    edgeCloseFill: document.getElementById("edgeCloseFill"),
+    edgeCloseVal: document.getElementById("edgeCloseVal"),
+    edgeCoreFill: document.getElementById("edgeCoreFill"),
+    edgeCoreVal: document.getElementById("edgeCoreVal"),
+    probVals: {},
+    probFills: {},
+  };
+
   const sliders = {
     passaggio_1_midi: document.getElementById("p1Slider"),
     passaggio_2_midi: document.getElementById("p2Slider"),
+    larynx_neutral_f3_hz: document.getElementById("larynxF3Slider"),
     h1_h2_chest_db: document.getElementById("h1h2ChestSlider"),
     h1_h2_falsetto_db: document.getElementById("h1h2FalSlider"),
     hnr_breathy_db: document.getElementById("hnrBreathySlider"),
@@ -86,6 +158,45 @@
     statusBar.classList.remove("hidden");
   }
 
+  function setBusy(busy) {
+    fileInput.disabled = busy;
+    demoBtn.disabled = busy;
+    recordBtn.disabled = busy && !state.recording;
+  }
+
+  function showProgress(pct, stage, startMs) {
+    const clamped = Math.max(0, Math.min(100, pct));
+    const elapsed = ((performance.now() - startMs) / 1000).toFixed(1);
+    progressBarWrap.classList.remove("hidden");
+    progressStageEl.textContent = stage;
+    progressMetaEl.textContent = `${Math.round(clamped)}% · ${elapsed}s`;
+    progressFillEl.style.width = `${clamped}%`;
+  }
+
+  function hideProgress() {
+    progressBarWrap.classList.add("hidden");
+  }
+
+  async function pollJobUntilDone(jobId, startMs, basePct = 10) {
+    const span = 100 - basePct;
+    while (true) {
+      const res = await fetch(`/api/jobs/${jobId}`);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || "查询预处理进度失败");
+      }
+      if (data.status === "error") {
+        throw new Error(data.error || "预处理失败");
+      }
+      const mappedPct = basePct + (data.progress / 100) * span;
+      showProgress(mappedPct, data.stage || "处理中...", startMs);
+      if (data.status === "done") {
+        return data.result;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+  }
+
   function getCurrentParams() {
     const p1 = parseFloat(sliders.passaggio_1_midi.value);
     const p2 = Math.max(p1 + 3, parseFloat(sliders.passaggio_2_midi.value));
@@ -96,6 +207,7 @@
     return {
       passaggio_1_midi: p1,
       passaggio_2_midi: p2,
+      larynx_neutral_f3_hz: parseFloat(sliders.larynx_neutral_f3_hz.value),
       h1_h2_chest_db: h1c,
       h1_h2_falsetto_db: h1f,
       hnr_breathy_db: hnrB,
@@ -114,6 +226,7 @@
     const p2 = parseFloat(sliders.passaggio_2_midi.value);
     document.getElementById("p1Val").textContent = `${midiToNote(p1)} (${p1.toFixed(1)})`;
     document.getElementById("p2Val").textContent = `${midiToNote(p2)} (${p2.toFixed(1)})`;
+    document.getElementById("larynxF3Val").textContent = sliders.larynx_neutral_f3_hz.value;
     document.getElementById("h1h2ChestVal").textContent = parseFloat(sliders.h1_h2_chest_db.value).toFixed(1);
     document.getElementById("h1h2FalVal").textContent = parseFloat(sliders.h1_h2_falsetto_db.value).toFixed(1);
     document.getElementById("hnrBreathyVal").textContent = parseFloat(sliders.hnr_breathy_db.value).toFixed(1);
@@ -159,6 +272,8 @@
         </div>
       `;
       liveProbBarsEl.appendChild(prob);
+      dom.probVals[reg.id] = prob.querySelector(`#prob-val-${reg.id}`);
+      dom.probFills[reg.id] = prob.querySelector(`#prob-fill-${reg.id}`);
     });
 
     applyParamsToSliders(state.meta.default_params);
@@ -170,6 +285,7 @@
     state.analysis = payload.analysis;
     state.cursorTime = 0;
     state.hoverTime = null;
+    state.lastInspectorIdx = -1;
 
     fileNameLabel.textContent = payload.filename;
     totalTimeEl.textContent = `${payload.analysis.duration_s.toFixed(2)}s`;
@@ -186,8 +302,8 @@
     renderDistribution();
     renderSegmentTable();
     updateEdgeAverage();
-    renderAllCanvases();
-    updateInspectorAtTime(0);
+    rebuildAllLayers();
+    updateInspectorAtTime(0, true);
   }
 
   function updateEdgeAverage() {
@@ -208,36 +324,80 @@
   }
 
   async function loadDemo() {
-    setStatus("正在生成并分析 6 声区测试音...");
+    const startMs = performance.now();
+    setStatus("");
+    setBusy(true);
+    showProgress(2, "启动 6 声区测试音任务...", startMs);
     try {
-      const res = await fetch("/api/demo", {
+      const res = await fetch("/api/jobs/demo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(getCurrentParams()),
       });
       if (!res.ok) throw new Error(await res.text());
-      const payload = await res.json();
+      const { job_id } = await res.json();
+      const payload = await pollJobUntilDone(job_id, startMs, 5);
+      showProgress(100, "渲染图表...", startMs);
       applySessionPayload(payload);
-      setStatus("已加载 6 声区测试音（胸声 → 强混 → 平衡混 → 弱混 → 头声 → 假声）。点击时间轴或按空格键播放。");
+      const totalSec = ((performance.now() - startMs) / 1000).toFixed(1);
+      setStatus(`已加载 6 声区测试音（耗时 ${totalSec}s）。点击时间轴或按空格键播放。`);
     } catch (err) {
       setStatus(`加载测试音失败: ${err.message}`, true);
+    } finally {
+      setBusy(false);
+      hideProgress();
     }
   }
 
+  function postFormWithUploadProgress(url, formData, onUploadFrac) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url);
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onUploadFrac(ev.loaded / ev.total);
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText);
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new Error(data.detail || `请求失败 (${xhr.status})`));
+        } catch {
+          reject(new Error(`服务器返回异常 (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error("网络连接失败"));
+      xhr.send(formData);
+    });
+  }
+
   async function uploadAudioFile(fileOrBlob, filename) {
-    setStatus(`正在提取声学特征并分析 ${filename}...`);
+    const startMs = performance.now();
+    setStatus("");
+    setBusy(true);
+    showProgress(1, `上传音频 ${filename}...`, startMs);
+
     const form = new FormData();
     form.append("file", fileOrBlob, filename);
     form.append("params_json", JSON.stringify(getCurrentParams()));
 
     try {
-      const res = await fetch("/api/analyze", { method: "POST", body: form });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "分析失败");
+      const { job_id } = await postFormWithUploadProgress("/api/jobs/analyze", form, (frac) => {
+        showProgress(1 + frac * 11, `上传音频 ${filename}...`, startMs);
+      });
+      const data = await pollJobUntilDone(job_id, startMs, 12);
+      showProgress(100, "渲染图表...", startMs);
       applySessionPayload(data);
-      setStatus(`分析完成：${filename}（时长 ${data.analysis.duration_s.toFixed(2)}s，识别到 ${data.analysis.segments.length} 个声区段落）`);
+      const totalSec = ((performance.now() - startMs) / 1000).toFixed(1);
+      setStatus(
+        `分析完成：${filename}（时长 ${data.analysis.duration_s.toFixed(2)}s，识别到 ${data.analysis.segments.length} 个声区段落，预处理耗时 ${totalSec}s）`
+      );
     } catch (err) {
       setStatus(`分析出错: ${err.message}`, true);
+    } finally {
+      setBusy(false);
+      hideProgress();
     }
   }
 
@@ -255,11 +415,12 @@
         if (!res.ok) return;
         const payload = await res.json();
         state.analysis = payload.analysis;
+        state.lastInspectorIdx = -1;
         renderDistribution();
         renderSegmentTable();
         updateEdgeAverage();
-        renderAllCanvases();
-        updateInspectorAtTime(state.hoverTime ?? state.cursorTime);
+        rebuildAllLayers();
+        updateInspectorAtTime(state.hoverTime ?? state.cursorTime, true);
       } catch (err) {
         console.error(err);
       }
@@ -282,44 +443,85 @@
     return lo;
   }
 
-  function updateInspectorAtTime(t) {
+  function updateInspectorAtTime(t, force = false) {
     if (!state.analysis) return;
     const idx = findFrameIndexAtTime(t);
     if (idx < 0) return;
+    if (!force && idx === state.lastInspectorIdx) return;
+    state.lastInspectorIdx = idx;
+
     const frame = state.analysis.frames[idx];
     const pred = state.analysis.predictions[idx];
 
-    document.getElementById("inspectorTime").textContent = `@ ${frame.time_s.toFixed(2)}s`;
-    document.getElementById("vF0").textContent = frame.voiced ? `${frame.f0_hz} Hz (${frame.note})` : "无声/气声";
-    document.getElementById("vRms").textContent = `${frame.rms_db} dB`;
-    document.getElementById("vH1H2").textContent = frame.h1_h2_db !== null ? `${frame.h1_h2_db} dB` : "—";
-    document.getElementById("vH1A3").textContent = frame.h1_a3_db !== null ? `${frame.h1_a3_db} dB` : "—";
-    document.getElementById("vSlope").textContent = frame.spectral_slope_db_oct !== null ? `${frame.spectral_slope_db_oct} dB/oct` : "—";
-    document.getElementById("vHnr").textContent = frame.hnr_db !== null ? `${frame.hnr_db} dB` : "—";
-    document.getElementById("vCpp").textContent = frame.cpp_db !== null ? `${frame.cpp_db} dB` : "—";
-    document.getElementById("vAper").textContent = `${frame.yin_aperiodicity}`;
-    document.getElementById("vWeight").textContent = pred.weight !== null ? `${Math.round(pred.weight * 100)}%` : "—";
-    document.getElementById("vBreath").textContent = pred.breathiness !== null ? `${Math.round(pred.breathiness * 100)}%` : "—";
-    document.getElementById("vEdge").textContent = pred.edge_degree !== null ? `${Math.round(pred.edge_degree * 100)}% (${pred.edge_level})` : "—";
-    document.getElementById("vCoreDb").textContent = `${frame.edge_core_db} dB`;
+    dom.inspectorTime.textContent = `@ ${frame.time_s.toFixed(2)}s`;
+    dom.vF0.textContent = frame.voiced ? `${frame.f0_hz} Hz (${frame.note})` : "无声/气声";
+    dom.vRms.textContent = `${frame.rms_db} dB`;
+    dom.vH1H2.textContent = frame.h1_h2_db !== null ? `${frame.h1_h2_db} dB` : "—";
+    dom.vH1A3.textContent = frame.h1_a3_db !== null ? `${frame.h1_a3_db} dB` : "—";
+    dom.vSlope.textContent = frame.spectral_slope_db_oct !== null ? `${frame.spectral_slope_db_oct} dB/oct` : "—";
+    dom.vHnr.textContent = frame.hnr_db !== null ? `${frame.hnr_db} dB` : "—";
+    dom.vCpp.textContent = frame.cpp_db !== null ? `${frame.cpp_db} dB` : "—";
+    dom.vAper.textContent = `${frame.yin_aperiodicity}`;
+    dom.vWeight.textContent = pred.weight !== null ? `${Math.round(pred.weight * 100)}%` : "—";
+    dom.vBreath.textContent = pred.breathiness !== null ? `${Math.round(pred.breathiness * 100)}%` : "—";
+    dom.vEdge.textContent = pred.edge_degree !== null ? `${Math.round(pred.edge_degree * 100)}% (${pred.edge_level})` : "—";
+    dom.vCoreDb.textContent = `${frame.edge_core_db} dB`;
+    dom.vTwangDb.textContent = `${frame.twang_prominence_db} dB`;
+    dom.vF3.textContent = frame.f3_hz !== null ? `${Math.round(frame.f3_hz)} Hz` : "—";
+
+    // Update Physiology Meters (Larynx Height, Twang, Vocal Tension)
+    if (pred.voiced && pred.larynx_height !== null) {
+      const f1 = frame.f1_hz !== null ? Math.round(frame.f1_hz) : "—";
+      const f2 = frame.f2_hz !== null ? Math.round(frame.f2_hz) : "—";
+      const f3 = frame.f3_hz !== null ? Math.round(frame.f3_hz) : "—";
+      dom.formantSummary.textContent = `F1/F2/F3: ${f1} / ${f2} / ${f3} Hz`;
+
+      const lm = LARYNX_META[pred.larynx_level] || LARYNX_META.NEUTRAL;
+      const lPct = Math.round(pred.larynx_height * 100);
+      dom.larynxPill.textContent = `${lm.zh} (${lPct >= 0 ? "+" : ""}${lPct}%)`;
+      dom.larynxPill.style.background = lm.color;
+      dom.larynxPill.classList.remove("muted-badge");
+      dom.larynxNeedle.style.left = `${Math.max(0, Math.min(100, (pred.larynx_height + 1) * 50))}%`;
+      dom.larynxNeedle.classList.remove("hidden");
+
+      const tm = TWANG_META[pred.twang_level] || TWANG_META.NONE;
+      const tPct = Math.round((pred.twang_degree || 0) * 100);
+      dom.twangPill.textContent = `${tm.zh} · ${tPct}%`;
+      dom.twangPill.style.background = tm.color;
+      dom.twangPill.classList.remove("muted-badge");
+      dom.twangFill.style.width = `${tPct}%`;
+
+      const sm = TENSION_META[pred.tension_level] || TENSION_META.BALANCED;
+      const sPct = Math.round((pred.tension_degree || 0) * 100);
+      dom.tensionPill.textContent = `${sm.zh} · ${sPct}%`;
+      dom.tensionPill.style.background = sm.color;
+      dom.tensionPill.classList.remove("muted-badge");
+      dom.tensionNeedle.style.left = `${sPct}%`;
+      dom.tensionNeedle.classList.remove("hidden");
+    } else {
+      dom.formantSummary.textContent = "F1/F2/F3 —";
+      [dom.larynxPill, dom.twangPill, dom.tensionPill].forEach((el) => {
+        el.textContent = "—";
+        el.style.background = "";
+        el.classList.add("muted-badge");
+      });
+      dom.larynxNeedle.classList.add("hidden");
+      dom.tensionNeedle.classList.add("hidden");
+      dom.twangFill.style.width = "0%";
+    }
 
     // Update Edge Scale Meter card & top badge
-    const edgePctEl = document.getElementById("edgePctValue");
-    const edgePillEl = document.getElementById("edgeLevelPill");
-    const edgeNeedleEl = document.getElementById("edgeNeedle");
-    const edgeDescEl = document.getElementById("edgeDesc");
-
     if (pred.voiced && pred.edge_degree !== null && pred.edge_level) {
       const pct = Math.round(pred.edge_degree * 100);
       const em = EDGE_LEVEL_META[pred.edge_level] || EDGE_LEVEL_META.L3;
-      edgePctEl.textContent = `${pct}%`;
-      edgePctEl.style.color = em.color;
-      edgePillEl.textContent = em.zh;
-      edgePillEl.style.background = em.color;
-      edgePillEl.classList.remove("muted-badge");
-      edgeNeedleEl.style.left = `${pct}%`;
-      edgeNeedleEl.classList.remove("hidden");
-      edgeDescEl.textContent = em.desc;
+      dom.edgePctValue.textContent = `${pct}%`;
+      dom.edgePctValue.style.color = em.color;
+      dom.edgeLevelPill.textContent = em.zh;
+      dom.edgeLevelPill.style.background = em.color;
+      dom.edgeLevelPill.classList.remove("muted-badge");
+      dom.edgeNeedle.style.left = `${pct}%`;
+      dom.edgeNeedle.classList.remove("hidden");
+      dom.edgeDesc.textContent = em.desc;
 
       liveEdgeBadge.textContent = `${em.zh} · ${pct}%`;
       liveEdgeBadge.style.background = em.color;
@@ -328,26 +530,28 @@
       const thinPct = Math.round((pred.thinness || 0) * 100);
       const closePct = Math.round((pred.closure || 0) * 100);
       const corePct = Math.round((pred.core_focus || 0) * 100);
-      document.getElementById("edgeThinFill").style.width = `${thinPct}%`;
-      document.getElementById("edgeThinVal").textContent = `${thinPct}%`;
-      document.getElementById("edgeCloseFill").style.width = `${closePct}%`;
-      document.getElementById("edgeCloseVal").textContent = `${closePct}%`;
-      document.getElementById("edgeCoreFill").style.width = `${corePct}%`;
-      document.getElementById("edgeCoreVal").textContent = `${corePct}%`;
+      dom.edgeThinFill.style.width = `${thinPct}%`;
+      dom.edgeThinVal.textContent = `${thinPct}%`;
+      dom.edgeCloseFill.style.width = `${closePct}%`;
+      dom.edgeCloseVal.textContent = `${closePct}%`;
+      dom.edgeCoreFill.style.width = `${corePct}%`;
+      dom.edgeCoreVal.textContent = `${corePct}%`;
     } else {
-      edgePctEl.textContent = "—";
-      edgePctEl.style.color = "#64748b";
-      edgePillEl.textContent = "无声 / 气口";
-      edgePillEl.style.background = "";
-      edgePillEl.classList.add("muted-badge");
-      edgeNeedleEl.classList.add("hidden");
+      dom.edgePctValue.textContent = "—";
+      dom.edgePctValue.style.color = "#64748b";
+      dom.edgeLevelPill.textContent = "无声 / 气口";
+      dom.edgeLevelPill.style.background = "";
+      dom.edgeLevelPill.classList.add("muted-badge");
+      dom.edgeNeedle.classList.add("hidden");
       liveEdgeBadge.textContent = "—";
       liveEdgeBadge.style.background = "";
       liveEdgeBadge.classList.add("muted-badge");
-      ["edgeThin", "edgeClose", "edgeCore"].forEach((k) => {
-        document.getElementById(`${k}Fill`).style.width = "0%";
-        document.getElementById(`${k}Val`).textContent = "—";
-      });
+      dom.edgeThinFill.style.width = "0%";
+      dom.edgeThinVal.textContent = "—";
+      dom.edgeCloseFill.style.width = "0%";
+      dom.edgeCloseVal.textContent = "—";
+      dom.edgeCoreFill.style.width = "0%";
+      dom.edgeCoreVal.textContent = "—";
     }
 
     if (pred.voiced && pred.register && state.regMap[pred.register]) {
@@ -363,13 +567,13 @@
       livePitchEl.textContent = "—";
     }
 
-    state.meta.registers.forEach((reg) => {
-      const pct = Math.round((pred.probs[reg.id] || 0) * 100);
-      const valEl = document.getElementById(`prob-val-${reg.id}`);
-      const fillEl = document.getElementById(`prob-fill-${reg.id}`);
-      if (valEl) valEl.textContent = `${pct}%`;
-      if (fillEl) fillEl.style.width = `${pct}%`;
-    });
+    const regs = state.meta.registers;
+    for (let i = 0; i < regs.length; i++) {
+      const id = regs[i].id;
+      const pct = Math.round((pred.probs[id] || 0) * 100);
+      if (dom.probVals[id]) dom.probVals[id].textContent = `${pct}%`;
+      if (dom.probFills[id]) dom.probFills[id].style.width = `${pct}%`;
+    }
   }
 
   function renderDistribution() {
@@ -396,13 +600,18 @@
   function renderSegmentTable() {
     segBodyEl.innerHTML = "";
     if (!state.analysis || state.analysis.segments.length === 0) {
-      segBodyEl.innerHTML = `<tr><td colspan="9" class="empty-cell">未检测到有效发声片段。</td></tr>`;
+      segBodyEl.innerHTML = `<tr><td colspan="12" class="empty-cell">未检测到有效发声片段。</td></tr>`;
       return;
     }
 
+    const frag = document.createDocumentFragment();
     state.analysis.segments.forEach((seg, i) => {
       const reg = state.regMap[seg.register];
       const em = EDGE_LEVEL_META[seg.edge_level] || EDGE_LEVEL_META.L3;
+      const lm = LARYNX_META[seg.larynx_level] || LARYNX_META.NEUTRAL;
+      const tm = TWANG_META[seg.twang_level] || TWANG_META.NONE;
+      const sm = TENSION_META[seg.tension_level] || TENSION_META.BALANCED;
+      const lPct = Math.round(seg.avg_larynx_height * 100);
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td>${i + 1}</td>
@@ -413,29 +622,46 @@
         <td>${seg.avg_note} (${seg.avg_f0_hz} Hz)</td>
         <td>${Math.round(seg.avg_weight * 100)}%</td>
         <td>${Math.round(seg.avg_breathiness * 100)}%</td>
-        <td><span class="pill" style="background:${em.color}">${Math.round(seg.avg_edge_degree * 100)}% · ${seg.edge_level}</span></td>
+        <td><span class="pill" style="background:${em.color}">${Math.round(seg.avg_edge_degree * 100)}% ${seg.edge_level}</span></td>
+        <td><span class="pill" style="background:${lm.color}">${lm.short} ${lPct >= 0 ? "+" : ""}${lPct}%</span></td>
+        <td><span class="pill" style="background:${tm.color}">${Math.round(seg.avg_twang_degree * 100)}%</span></td>
+        <td><span class="pill" style="background:${sm.color}">${Math.round(seg.avg_tension_degree * 100)}%</span></td>
       `;
       tr.addEventListener("click", () => {
         seekTo(seg.start_s, true);
       });
-      segBodyEl.appendChild(tr);
+      frag.appendChild(tr);
     });
+    segBodyEl.appendChild(frag);
   }
 
-  function prepCanvas(canvas) {
+  function syncLayerSize(displayCanvas, layer) {
     const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
+    const rect = displayCanvas.getBoundingClientRect();
     const w = Math.max(200, Math.floor(rect.width));
-    const h = parseInt(canvas.getAttribute("height"), 10) || 200;
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    const ctx = canvas.getContext("2d");
+    const h = parseInt(displayCanvas.getAttribute("height"), 10) || 200;
+    const pw = Math.floor(w * dpr);
+    const ph = Math.floor(h * dpr);
+
+    if (displayCanvas.width !== pw || displayCanvas.height !== ph) {
+      displayCanvas.width = pw;
+      displayCanvas.height = ph;
+    }
+    if (layer.canvas.width !== pw || layer.canvas.height !== ph) {
+      layer.canvas.width = pw;
+      layer.canvas.height = ph;
+    }
+    layer.w = w;
+    layer.h = h;
+    layer.dpr = dpr;
+
+    const ctx = layer.canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { ctx, w, h };
   }
 
-  function drawPitchCanvas() {
-    const { ctx, w, h } = prepCanvas(pitchCanvas);
+  function rebuildPitchLayer() {
+    const { ctx, w, h } = syncLayerSize(pitchCanvas, layers.pitch);
     ctx.fillStyle = "#0b0d12";
     ctx.fillRect(0, 0, w, h);
 
@@ -458,22 +684,33 @@
     const preds = state.analysis.predictions;
     const params = state.analysis.params;
 
-    const voicedMidis = frames.filter((f) => f.voiced && f.midi !== null).map((f) => f.midi);
-    const minMidi = Math.min(44, ...(voicedMidis.length ? voicedMidis : [48]), params.passaggio_1_midi - 8) - 2;
-    const maxMidi = Math.max(76, ...(voicedMidis.length ? voicedMidis : [74]), params.passaggio_2_midi + 6) + 2;
+    // Stack-safe min/max scan (handles arbitrarily long audio)
+    let loMidi = Math.min(44, params.passaggio_1_midi - 8);
+    let hiMidi = Math.max(76, params.passaggio_2_midi + 6);
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f.voiced && f.midi !== null) {
+        if (f.midi < loMidi) loMidi = f.midi;
+        if (f.midi > hiMidi) hiMidi = f.midi;
+      }
+    }
+    const minMidi = loMidi - 2;
+    const maxMidi = hiMidi + 2;
 
     const xOf = (t) => padL + (t / dur) * plotW;
     const yOf = (m) => padT + (1 - (m - minMidi) / (maxMidi - minMidi)) * plotH;
 
     // 1. Segment background color bands
-    state.analysis.segments.forEach((seg) => {
+    const segs = state.analysis.segments;
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
       const reg = state.regMap[seg.register];
       const x1 = xOf(seg.start_s);
       const x2 = xOf(seg.end_s);
       ctx.fillStyle = `${reg.color}24`;
-      ctx.fillRect(x1, padT, Math.max(2, x2 - x1), plotH);
+      ctx.fillRect(x1, padT, Math.max(1.5, x2 - x1), plotH);
       ctx.fillStyle = reg.color;
-      ctx.fillRect(x1, padT, Math.max(2, x2 - x1), 3);
+      ctx.fillRect(x1, padT, Math.max(1.5, x2 - x1), 3);
 
       if (x2 - x1 > 34) {
         ctx.fillStyle = reg.color;
@@ -481,7 +718,7 @@
         ctx.textAlign = "center";
         ctx.fillText(reg.zh_name, (x1 + x2) / 2, padT + 15);
       }
-    });
+    }
 
     // 2. Horizontal pitch grid (C / G lines)
     ctx.lineWidth = 1;
@@ -522,24 +759,52 @@
       ctx.fillText(line.label, w - padR - 4, y - 4);
     });
 
-    // 4. Pitch curve colored by predicted register
-    ctx.lineWidth = 2.8;
-    for (let i = 1; i < frames.length; i++) {
-      const prev = frames[i - 1];
+    // 4. Pitch curve batched by color and decimated to <= ~2 pts/px
+    const stride = Math.max(1, Math.floor(frames.length / Math.max(400, plotW * 2)));
+    const maxGap = Math.max(0.08, stride * 0.025 * 2);
+    ctx.lineWidth = 2.6;
+    let activeColor = null;
+    let pathOpen = false;
+    let lastDrawn = null;
+
+    for (let i = 0; i < frames.length; i += stride) {
       const curr = frames[i];
       const pred = preds[i];
-      if (!prev.voiced || !curr.voiced || prev.midi === null || curr.midi === null) continue;
-      if (curr.time_s - prev.time_s > 0.08 || Math.abs(curr.midi - prev.midi) > 9) continue;
+      if (!curr.voiced || curr.midi === null) {
+        lastDrawn = null;
+        continue;
+      }
       const reg = state.regMap[pred.register];
-      ctx.strokeStyle = reg ? reg.color : "#94a3b8";
-      ctx.beginPath();
-      ctx.moveTo(xOf(prev.time_s), yOf(prev.midi));
-      ctx.lineTo(xOf(curr.time_s), yOf(curr.midi));
-      ctx.stroke();
-    }
+      const color = reg ? reg.color : "#94a3b8";
+      const connected =
+        lastDrawn !== null &&
+        curr.time_s - lastDrawn.time_s <= maxGap &&
+        Math.abs(curr.midi - lastDrawn.midi) <= 9;
 
-    // Time axis ticks
-    const step = dur <= 5 ? 0.5 : dur <= 15 ? 1 : dur <= 40 ? 2 : 5;
+      if (color !== activeColor) {
+        if (pathOpen) ctx.stroke();
+        ctx.beginPath();
+        ctx.strokeStyle = color;
+        activeColor = color;
+        pathOpen = true;
+        if (connected) {
+          ctx.moveTo(xOf(lastDrawn.time_s), yOf(lastDrawn.midi));
+          ctx.lineTo(xOf(curr.time_s), yOf(curr.midi));
+        } else {
+          ctx.moveTo(xOf(curr.time_s), yOf(curr.midi));
+        }
+      } else if (connected) {
+        ctx.lineTo(xOf(curr.time_s), yOf(curr.midi));
+      } else {
+        ctx.moveTo(xOf(curr.time_s), yOf(curr.midi));
+      }
+      lastDrawn = curr;
+    }
+    if (pathOpen) ctx.stroke();
+
+    // Time axis ticks scaled cleanly for short or multi-minute songs
+    const step =
+      dur <= 5 ? 0.5 : dur <= 15 ? 1 : dur <= 40 ? 2 : dur <= 120 ? 5 : dur <= 300 ? 15 : dur <= 900 ? 30 : 60;
     ctx.fillStyle = "#64748b";
     ctx.font = "10.5px sans-serif";
     ctx.textAlign = "center";
@@ -547,12 +812,10 @@
       const x = xOf(t);
       ctx.fillText(`${t.toFixed(step < 1 ? 1 : 0)}s`, x, h - 6);
     }
-
-    drawPlayhead(ctx, xOf, padT, plotH);
   }
 
-  function drawFeatureCanvas() {
-    const { ctx, w, h } = prepCanvas(featureCanvas);
+  function rebuildFeatureLayer() {
+    const { ctx, w, h } = syncLayerSize(featureCanvas, layers.feature);
     ctx.fillStyle = "#0b0d12";
     ctx.fillRect(0, 0, w, h);
     if (!state.analysis) return;
@@ -572,29 +835,31 @@
       const midY = padT + plotH / 2;
       ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
       const barW = Math.max(1, plotW / peaks.length);
-      peaks.forEach((p, idx) => {
-        const bh = p * plotH * 0.85;
+      for (let idx = 0; idx < peaks.length; idx++) {
+        const bh = peaks[idx] * plotH * 0.85;
         ctx.fillRect(padL + (idx / peaks.length) * plotW, midY - bh / 2, barW, bh);
-      });
+      }
     }
 
     const frames = state.analysis.frames;
     const preds = state.analysis.predictions;
+    const stride = Math.max(1, Math.floor(frames.length / Math.max(400, plotW * 2)));
 
-    function drawSeries(values, minV, maxV, color) {
-      const yOf = (v) => padT + (1 - (Math.max(minV, Math.min(maxV, v)) - minV) / (maxV - minV)) * plotH;
+    function drawSeries(getter, minV, maxV, color) {
+      const span = maxV - minV;
       ctx.strokeStyle = color;
       ctx.lineWidth = 2;
       ctx.beginPath();
       let started = false;
-      for (let i = 0; i < values.length; i++) {
-        const v = values[i];
+      for (let i = 0; i < frames.length; i += stride) {
+        const v = getter(i);
         if (v === null || v === undefined) {
           started = false;
           continue;
         }
+        const clamped = v < minV ? minV : v > maxV ? maxV : v;
         const x = xOf(frames[i].time_s);
-        const y = yOf(v);
+        const y = padT + (1 - (clamped - minV) / span) * plotH;
         if (!started) {
           ctx.moveTo(x, y);
           started = true;
@@ -625,11 +890,10 @@
 
     if (state.featureMode === "axes") {
       drawYLabels("0%", "50%", "100%");
-      drawSeries(preds.map((p) => p.weight), 0, 1, "#22c55e");
-      drawSeries(preds.map((p) => p.breathiness), 0, 1, "#a855f7");
-      drawSeries(preds.map((p) => p.edge_degree), 0, 1, "#06b6d4");
+      drawSeries((i) => preds[i].weight, 0, 1, "#22c55e");
+      drawSeries((i) => preds[i].breathiness, 0, 1, "#a855f7");
+      drawSeries((i) => preds[i].edge_degree, 0, 1, "#06b6d4");
     } else if (state.featureMode === "edge") {
-      // Draw L1..L5 horizontal band zones
       const zones = [
         { lo: 0.0, hi: 0.25, label: "L1 全声带", color: "#ef4444" },
         { lo: 0.25, hi: 0.45, label: "L2 轻边缘", color: "#f97316" },
@@ -655,44 +919,36 @@
         ctx.fillText(z.label, w - padR - 4, (yTop + yBot) / 2 + 3.5);
       });
       drawYLabels("0%", "50%", "100%");
-      drawSeries(preds.map((p) => p.breathiness), 0, 1, "rgba(168,85,247,0.55)");
-      drawSeries(preds.map((p) => p.edge_degree), 0, 1, "#22d3ee");
+      drawSeries((i) => preds[i].breathiness, 0, 1, "rgba(168,85,247,0.55)");
+      drawSeries((i) => preds[i].edge_degree, 0, 1, "#22d3ee");
+    } else if (state.featureMode === "phys") {
+      const midY = padT + plotH / 2;
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = "rgba(56,189,248,0.4)";
+      ctx.beginPath();
+      ctx.moveTo(padL, midY);
+      ctx.lineTo(w - padR, midY);
+      ctx.stroke();
+      ctx.restore();
+      drawYLabels("0%/低", "50%/中", "100%/高");
+      drawSeries((i) => (preds[i].larynx_height !== null ? (preds[i].larynx_height + 1) / 2 : null), 0, 1, "#38bdf8");
+      drawSeries((i) => preds[i].twang_degree, 0, 1, "#f59e0b");
+      drawSeries((i) => preds[i].tension_degree, 0, 1, "#ef4444");
     } else if (state.featureMode === "tilt") {
       drawYLabels("-10", "15", "40 dB");
-      drawSeries(frames.map((f) => f.h1_h2_db), -10, 40, "#f97316");
-      drawSeries(frames.map((f) => f.h1_a3_db), -10, 40, "#38bdf8");
-      drawSeries(frames.map((f) => (f.spectral_slope_db_oct !== null ? -f.spectral_slope_db_oct : null)), -10, 40, "#eab308");
+      drawSeries((i) => frames[i].h1_h2_db, -10, 40, "#f97316");
+      drawSeries((i) => frames[i].h1_a3_db, -10, 40, "#38bdf8");
+      drawSeries((i) => (frames[i].spectral_slope_db_oct !== null ? -frames[i].spectral_slope_db_oct : null), -10, 40, "#eab308");
     } else {
       drawYLabels("0", "15", "30 dB");
-      drawSeries(frames.map((f) => f.hnr_db), 0, 30, "#38bdf8");
-      drawSeries(frames.map((f) => f.cpp_db), 0, 30, "#f43f5e");
+      drawSeries((i) => frames[i].hnr_db, 0, 30, "#38bdf8");
+      drawSeries((i) => frames[i].cpp_db, 0, 30, "#f43f5e");
     }
-
-    drawPlayhead(ctx, xOf, padT, plotH);
   }
 
-  function drawPlayhead(ctx, xOf, padT, plotH) {
-    if (state.hoverTime !== null) {
-      const hx = xOf(state.hoverTime);
-      ctx.strokeStyle = "rgba(255,255,255,0.35)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(hx, padT);
-      ctx.lineTo(hx, padT + plotH);
-      ctx.stroke();
-    }
-
-    const cx = xOf(state.cursorTime);
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(cx, padT);
-    ctx.lineTo(cx, padT + plotH);
-    ctx.stroke();
-  }
-
-  function drawXYCanvas() {
-    const { ctx, w, h } = prepCanvas(xyCanvas);
+  function rebuildXYLayer() {
+    const { ctx, w, h } = syncLayerSize(xyCanvas, layers.xy);
     ctx.fillStyle = "#0b0d12";
     ctx.fillRect(0, 0, w, h);
 
@@ -730,7 +986,6 @@
     ctx.textAlign = "right";
     ctx.fillText("假声 (气声高)", padL + plotW - 6, padT + plotH - 6);
 
-    // Axis titles
     ctx.fillStyle = "#94a3b8";
     ctx.textAlign = "center";
     ctx.fillText("气声度 Breathiness →", padL + plotW / 2, h - 7);
@@ -742,37 +997,94 @@
 
     if (!state.analysis) return;
 
-    // Scatter voiced frames
-    state.analysis.predictions.forEach((p) => {
-      if (!p.voiced || p.weight === null || p.breathiness === null) return;
+    // Decimate scatter dots on long recordings (cap at ~2500 points for crisp speed)
+    const preds = state.analysis.predictions;
+    const stride = Math.max(1, Math.floor(preds.length / 2500));
+    for (let i = 0; i < preds.length; i += stride) {
+      const p = preds[i];
+      if (!p.voiced || p.weight === null || p.breathiness === null) continue;
       const reg = state.regMap[p.register];
       ctx.fillStyle = reg ? `${reg.color}88` : "#94a3b888";
-      ctx.beginPath();
-      ctx.arc(xOf(p.breathiness), yOf(p.weight), 3, 0, Math.PI * 2);
-      ctx.fill();
-    });
-
-    // Current cursor frame highlight
-    const activeT = state.hoverTime ?? state.cursorTime;
-    const idx = findFrameIndexAtTime(activeT);
-    if (idx >= 0) {
-      const p = state.analysis.predictions[idx];
-      if (p.voiced && p.weight !== null && p.breathiness !== null) {
-        const cx = xOf(p.breathiness);
-        const cy = yOf(p.weight);
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 7, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+      ctx.fillRect(xOf(p.breathiness) - 2, yOf(p.weight) - 2, 4, 4);
     }
   }
 
-  function renderAllCanvases() {
-    drawPitchCanvas();
-    drawFeatureCanvas();
-    drawXYCanvas();
+  function blitTimelineOverlay(displayCanvas, layer, padT, padB) {
+    if (!layer.w || !layer.h) return;
+    const ctx = displayCanvas.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(layer.canvas, 0, 0);
+    if (!state.analysis) return;
+
+    ctx.setTransform(layer.dpr, 0, 0, layer.dpr, 0, 0);
+    const padL = 46;
+    const padR = 14;
+    const plotW = layer.w - padL - padR;
+    const plotH = layer.h - padT - padB;
+    const dur = Math.max(state.analysis.duration_s, 0.1);
+    const xOf = (t) => padL + (t / dur) * plotW;
+
+    if (state.hoverTime !== null) {
+      const hx = xOf(state.hoverTime);
+      ctx.strokeStyle = "rgba(255,255,255,0.35)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx, padT);
+      ctx.lineTo(hx, padT + plotH);
+      ctx.stroke();
+    }
+
+    const cx = xOf(state.cursorTime);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx, padT);
+    ctx.lineTo(cx, padT + plotH);
+    ctx.stroke();
+  }
+
+  function blitXYOverlay() {
+    const layer = layers.xy;
+    if (!layer.w || !layer.h) return;
+    const ctx = xyCanvas.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(layer.canvas, 0, 0);
+    if (!state.analysis) return;
+
+    const activeT = state.hoverTime ?? state.cursorTime;
+    const idx = findFrameIndexAtTime(activeT);
+    if (idx < 0) return;
+    const p = state.analysis.predictions[idx];
+    if (!p.voiced || p.weight === null || p.breathiness === null) return;
+
+    ctx.setTransform(layer.dpr, 0, 0, layer.dpr, 0, 0);
+    const padL = 36;
+    const padR = 14;
+    const padT = 14;
+    const padB = 28;
+    const plotW = layer.w - padL - padR;
+    const plotH = layer.h - padT - padB;
+    const cx = padL + p.breathiness * plotW;
+    const cy = padT + (1 - p.weight) * plotH;
+
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  function renderOverlays() {
+    blitTimelineOverlay(pitchCanvas, layers.pitch, 22, 24);
+    blitTimelineOverlay(featureCanvas, layers.feature, 14, 20);
+    blitXYOverlay();
+  }
+
+  function rebuildAllLayers() {
+    rebuildPitchLayer();
+    rebuildFeatureLayer();
+    rebuildXYLayer();
+    renderOverlays();
   }
 
   function seekTo(timeS, autoPlay = false) {
@@ -782,7 +1094,7 @@
     audioEl.currentTime = clamped;
     currentTimeEl.textContent = `${clamped.toFixed(2)}s`;
     updateInspectorAtTime(clamped);
-    renderAllCanvases();
+    renderOverlays();
     if (autoPlay) {
       audioEl.play().catch(() => {});
     }
@@ -815,14 +1127,14 @@
       } else {
         state.hoverTime = t;
         updateInspectorAtTime(t);
-        renderAllCanvases();
+        renderOverlays();
       }
     });
     canvas.addEventListener("mouseleave", () => {
       state.hoverTime = null;
       if (state.analysis) {
         updateInspectorAtTime(state.cursorTime);
-        renderAllCanvases();
+        renderOverlays();
       }
     });
   }
@@ -834,7 +1146,7 @@
     if (state.hoverTime === null) {
       updateInspectorAtTime(state.cursorTime);
     }
-    renderAllCanvases();
+    renderOverlays();
     state.rafId = requestAnimationFrame(animationLoop);
   }
 
@@ -873,6 +1185,7 @@
   const TAB_HINTS = {
     axes: "青线: 边缘化 · 绿线: 厚重/闭合 · 紫线: 气声 · 浅灰: 波形",
     edge: "亮青线: 边缘化程度 (L1–L5 分区) · 淡紫线: 气声度（气声过高会压低有效边缘化）",
+    phys: "天蓝线: 喉位高低 (虚线为中立) · 金橙线: 咽音 Twang · 红线: 声带张力",
     tilt: "橙线: H1-H2 · 蓝线: H1-A3 · 黄线: -Slope (dB/oct)（越低越厚重/胸声）",
     noise: "蓝线: HNR (dB) · 红线: CPP (dB)（越低越漏气/偏假声）",
   };
@@ -883,7 +1196,8 @@
       btn.classList.add("active");
       state.featureMode = btn.dataset.mode;
       featureTabHint.textContent = TAB_HINTS[state.featureMode];
-      drawFeatureCanvas();
+      rebuildFeatureLayer();
+      blitTimelineOverlay(featureCanvas, layers.feature, 14, 20);
     });
   });
 
@@ -896,6 +1210,9 @@
       if (!preset) return;
       sliders.passaggio_1_midi.value = String(preset.passaggio_1_midi);
       sliders.passaggio_2_midi.value = String(preset.passaggio_2_midi);
+      if (preset.larynx_neutral_f3_hz !== undefined) {
+        sliders.larynx_neutral_f3_hz.value = String(preset.larynx_neutral_f3_hz);
+      }
       scheduleReclassify();
     });
   });
@@ -1024,9 +1341,12 @@
 
   bindTimelineCanvas(pitchCanvas);
   bindTimelineCanvas(featureCanvas);
-  window.addEventListener("resize", renderAllCanvases);
+  window.addEventListener("resize", () => {
+    clearTimeout(state.resizeTimer);
+    state.resizeTimer = setTimeout(rebuildAllLayers, 100);
+  });
 
   initMeta().then(() => {
-    renderAllCanvases();
+    rebuildAllLayers();
   });
 })();

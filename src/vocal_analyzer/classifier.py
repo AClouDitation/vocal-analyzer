@@ -19,10 +19,26 @@ REGISTERS_ORDER: tuple[VocalRegister, ...] = (
 )
 
 VOICE_PRESETS: dict[str, dict[str, float]] = {
-    "male": {"passaggio_1_midi": 64.0, "passaggio_2_midi": 69.0},  # E4 - A4
-    "female": {"passaggio_1_midi": 69.0, "passaggio_2_midi": 74.0},  # A4 - D5
-    "low_male": {"passaggio_1_midi": 60.0, "passaggio_2_midi": 65.0},  # C4 - F4
-    "high_female": {"passaggio_1_midi": 71.0, "passaggio_2_midi": 76.0},  # B4 - E5
+    "male": {
+        "passaggio_1_midi": 64.0,
+        "passaggio_2_midi": 69.0,
+        "larynx_neutral_f3_hz": 2600.0,
+    },  # E4 - A4
+    "female": {
+        "passaggio_1_midi": 69.0,
+        "passaggio_2_midi": 74.0,
+        "larynx_neutral_f3_hz": 2900.0,
+    },  # A4 - D5
+    "low_male": {
+        "passaggio_1_midi": 60.0,
+        "passaggio_2_midi": 65.0,
+        "larynx_neutral_f3_hz": 2480.0,
+    },  # C4 - F4
+    "high_female": {
+        "passaggio_1_midi": 71.0,
+        "passaggio_2_midi": 76.0,
+        "larynx_neutral_f3_hz": 3050.0,
+    },  # B4 - E5
 }
 
 EDGE_SCALE_LEVELS: tuple[dict[str, object], ...] = (
@@ -90,12 +106,69 @@ def classify_edge_level(edge_degree: float, breathiness: float) -> str:
     return "L5"
 
 
+LARYNX_SCALE_LEVELS: tuple[dict[str, object], ...] = (
+    {"id": "LOW", "zh_name": "低喉位", "color": "#38bdf8", "desc": "声道拉长、音色深沉醇厚"},
+    {"id": "NEUTRAL", "zh_name": "中立喉位", "color": "#22c55e", "desc": "自然平衡喉位"},
+    {"id": "HIGH", "zh_name": "高喉位", "color": "#f97316", "desc": "声道缩短、偏明亮/偏浅"},
+)
+
+TWANG_SCALE_LEVELS: tuple[dict[str, object], ...] = (
+    {"id": "NONE", "zh_name": "无/极弱咽音", "color": "#64748b", "desc": "柔和暗色，少金属集中"},
+    {"id": "LIGHT", "zh_name": "轻度咽音", "color": "#eab308", "desc": "自然声芯与适度集中"},
+    {"id": "MODERATE", "zh_name": "中度咽音", "color": "#f59e0b", "desc": "明显咽腔集中/穿透力"},
+    {"id": "STRONG", "zh_name": "强咽音 / Twang", "color": "#f97316", "desc": "高金属感与极强聚焦"},
+)
+
+TENSION_SCALE_LEVELS: tuple[dict[str, object], ...] = (
+    {"id": "RELAXED", "zh_name": "松弛 / 低张力", "color": "#38bdf8", "desc": "轻柔放松或气声状态"},
+    {"id": "BALANCED", "zh_name": "适中张力", "color": "#22c55e", "desc": "稳定健康的流动发声"},
+    {"id": "FIRM", "zh_name": "较强张力", "color": "#eab308", "desc": "强闭合高能量支撑"},
+    {
+        "id": "PRESSED",
+        "zh_name": "高张力 / 紧绷",
+        "color": "#ef4444",
+        "desc": "闭合偏紧或高喉拉扯预警",
+    },
+)
+
+
+def classify_larynx_level(larynx_height: float) -> str:
+    if larynx_height <= -0.28:
+        return "LOW"
+    if larynx_height >= 0.28:
+        return "HIGH"
+    return "NEUTRAL"
+
+
+def classify_twang_level(twang_degree: float) -> str:
+    pct = twang_degree * 100.0
+    if pct < 25.0:
+        return "NONE"
+    if pct < 50.0:
+        return "LIGHT"
+    if pct < 75.0:
+        return "MODERATE"
+    return "STRONG"
+
+
+def classify_tension_level(tension_degree: float) -> str:
+    pct = tension_degree * 100.0
+    if pct < 30.0:
+        return "RELAXED"
+    if pct < 60.0:
+        return "BALANCED"
+    if pct < 80.0:
+        return "FIRM"
+    return "PRESSED"
+
+
 @dataclass(slots=True)
 class ClassifierParams:
     """User-tunable thresholds & vocal range parameters for debugging."""
 
     passaggio_1_midi: float = 64.0  # First passaggio (e.g., E4 for male)
     passaggio_2_midi: float = 69.0  # Second passaggio (e.g., A4 for male)
+    larynx_neutral_f3_hz: float = 2600.0  # Neutral vocal tract F3 baseline
     h1_h2_chest_db: float = 1.0
     h1_h2_falsetto_db: float = 16.0
     hnr_breathy_db: float = 9.0
@@ -119,6 +192,7 @@ class ClassifierParams:
         return cls(
             passaggio_1_midi=vals["passaggio_1_midi"],
             passaggio_2_midi=vals["passaggio_2_midi"],
+            larynx_neutral_f3_hz=vals["larynx_neutral_f3_hz"],
         )
 
 
@@ -138,6 +212,12 @@ class FramePrediction:
     thinness: float | None
     closure: float | None
     core_focus: float | None
+    larynx_height: float | None
+    larynx_level: str | None
+    twang_degree: float | None
+    twang_level: str | None
+    tension_degree: float | None
+    tension_level: str | None
     probs: dict[str, float]
 
     def to_dict(self) -> dict[str, object]:
@@ -160,6 +240,12 @@ class RegisterSegment:
     avg_breathiness: float
     avg_edge_degree: float
     edge_level: str
+    avg_larynx_height: float
+    larynx_level: str
+    avg_twang_degree: float
+    twang_level: str
+    avg_tension_degree: float
+    tension_level: str
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -262,6 +348,85 @@ def compute_edge_metrics(
     return edge_degree, edge_level, thinness, closure, core_focus
 
 
+def compute_physiology_metrics(
+    frame: FrameFeatures,
+    weight: float,
+    breathiness: float,
+    pitch_zone: float,
+    core_focus: float,
+    params: ClassifierParams,
+) -> tuple[float, str, float, str, float, str]:
+    """Compute larynx height (-1..+1), pharyngeal twang (0..1), and vocal tension (0..1)."""
+    # 1. Larynx Height (-1 = low/lengthened tract, 0 = neutral, +1 = high/shortened tract)
+    # Uses F3 shift relative to preset baseline + F1/F2/F3 geometric mean + bright/warm balance.
+    f3_ref = max(1800.0, params.larynx_neutral_f3_hz)
+    larynx_parts: list[tuple[float, float]] = []
+
+    if frame.f3_hz is not None:
+        # ~+-450 Hz shift in F3 corresponds to strong low/high larynx movement
+        f3_shift = float(np.clip((frame.f3_hz - f3_ref) / 480.0, -1.0, 1.0))
+        larynx_parts.append((0.50, f3_shift))
+
+    if frame.f1_hz is not None and frame.f2_hz is not None and frame.f3_hz is not None:
+        # Neutral geometric mean ~ (550 * 1500 * f3_ref)^(1/3)
+        geom = (frame.f1_hz * frame.f2_hz * frame.f3_hz) ** (1.0 / 3.0)
+        geom_ref = (550.0 * 1500.0 * f3_ref) ** (1.0 / 3.0)
+        geom_shift = float(np.clip((geom - geom_ref) / 260.0, -1.0, 1.0))
+        larynx_parts.append((0.25, geom_shift))
+
+    # Spectral bright-to-warm balance (compensated slightly for natural F0 rise)
+    pitch_comp_db = 2.2 * float(np.clip(pitch_zone, -1.5, 2.0))
+    bright_shifted = (frame.larynx_bright_db - (-6.0 + pitch_comp_db)) / 14.0
+    bright_norm = float(np.clip(bright_shifted, -1.0, 1.0))
+    larynx_parts.append((0.25, bright_norm))
+
+    larynx_wt = sum(w for w, _ in larynx_parts) or 1.0
+    larynx_height = float(np.clip(sum(w * v for w, v in larynx_parts) / larynx_wt, -1.0, 1.0))
+    larynx_level = classify_larynx_level(larynx_height)
+
+    # 2. Pharyngeal Resonance / Twang (0..1):
+    # Energy concentration in 2.2-4.2 kHz relative to 0.1-1.8 kHz and 1.0-2.0 kHz valley,
+    # gated by harmonic core focus so broadband breath hiss isn't counted as Twang.
+    t_ratio = _clip01((frame.twang_ratio_db + 26.0) / 24.0)
+    t_prom = _clip01((frame.twang_prominence_db + 4.0) / 26.0)
+    t_a3 = (
+        1.0 - _clip01((frame.h1_a3_db - 8.0) / 34.0)
+        if frame.h1_a3_db is not None
+        else t_ratio
+    )
+    clean_gate = (0.35 + 0.65 * core_focus) * (1.0 - 0.55 * breathiness)
+    twang_degree = _clip01((0.40 * t_ratio + 0.35 * t_prom + 0.25 * t_a3) * clean_gate)
+    twang_level = classify_twang_level(twang_degree)
+
+    # 3. Vocal Fold Tension (0..1):
+    # Combines medial compression (closed quotient / pressedness), CT pitch stretch,
+    # intensity drive, and pressed-strain penalty when pulling heavy weight with high larynx.
+    medial_comp = weight * (1.0 - 0.75 * breathiness)
+    stretch_load = _clip01((pitch_zone + 0.8) / 2.6) * (0.35 + 0.65 * (1.0 - breathiness))
+    loud_drive = _clip01((frame.rms_rel_db + 20.0) / 20.0)
+    strain_factor = (
+        _clip01(larynx_height)
+        * _clip01((pitch_zone + 0.2) / 1.4)
+        * weight
+    )
+    tension_degree = _clip01(
+        0.42 * medial_comp
+        + 0.26 * stretch_load
+        + 0.18 * loud_drive
+        + 0.22 * strain_factor
+    )
+    tension_level = classify_tension_level(tension_degree)
+
+    return (
+        larynx_height,
+        larynx_level,
+        twang_degree,
+        twang_level,
+        tension_degree,
+        tension_level,
+    )
+
+
 def _score_registers(
     weight: float,
     breathiness: float,
@@ -345,6 +510,7 @@ def classify_frames(
     voiced_mask = np.zeros(n, dtype=bool)
     axes: list[tuple[float, float, float] | None] = [None] * n
     edges: list[tuple[float, str, float, float, float] | None] = [None] * n
+    phys: list[tuple[float, str, float, str, float, str] | None] = [None] * n
 
     for idx, frame in enumerate(frames):
         if not frame.voiced:
@@ -352,7 +518,16 @@ def classify_frames(
         voiced_mask[idx] = True
         weight, breathiness, pitch_zone = compute_vocal_axes(frame, cfg)
         axes[idx] = (weight, breathiness, pitch_zone)
-        edges[idx] = compute_edge_metrics(frame, weight, breathiness, pitch_zone)
+        edge_tuple = compute_edge_metrics(frame, weight, breathiness, pitch_zone)
+        edges[idx] = edge_tuple
+        phys[idx] = compute_physiology_metrics(
+            frame=frame,
+            weight=weight,
+            breathiness=breathiness,
+            pitch_zone=pitch_zone,
+            core_focus=edge_tuple[4],
+            params=cfg,
+        )
         probs_matrix[idx] = _score_registers(weight, breathiness, pitch_zone)
 
     win_frames = max(1, int(round(cfg.smoothing_ms / max(cfg.hop_ms, 1.0))))
@@ -362,7 +537,12 @@ def classify_frames(
 
     predictions: list[FramePrediction] = []
     for idx, frame in enumerate(frames):
-        if not voiced_mask[idx] or axes[idx] is None or edges[idx] is None:
+        if (
+            not voiced_mask[idx]
+            or axes[idx] is None
+            or edges[idx] is None
+            or phys[idx] is None
+        ):
             predictions.append(
                 FramePrediction(
                     time_s=frame.time_s,
@@ -377,6 +557,12 @@ def classify_frames(
                     thinness=None,
                     closure=None,
                     core_focus=None,
+                    larynx_height=None,
+                    larynx_level=None,
+                    twang_degree=None,
+                    twang_level=None,
+                    tension_degree=None,
+                    tension_level=None,
                     probs={r.value: 0.0 for r in REGISTERS_ORDER},
                 )
             )
@@ -386,6 +572,7 @@ def classify_frames(
         best_i = int(np.argmax(row))
         weight, breathiness, pitch_zone = axes[idx]
         edge_degree, edge_level, thinness, closure, core_focus = edges[idx]
+        larynx_h, larynx_lvl, twang_d, twang_lvl, tension_d, tension_lvl = phys[idx]
         predictions.append(
             FramePrediction(
                 time_s=frame.time_s,
@@ -400,6 +587,12 @@ def classify_frames(
                 thinness=round(thinness, 3),
                 closure=round(closure, 3),
                 core_focus=round(core_focus, 3),
+                larynx_height=round(larynx_h, 3),
+                larynx_level=larynx_lvl,
+                twang_degree=round(twang_d, 3),
+                twang_level=twang_lvl,
+                tension_degree=round(tension_d, 3),
+                tension_level=tension_lvl,
                 probs={
                     reg.value: round(float(row[c]), 3)
                     for c, reg in enumerate(REGISTERS_ORDER)
@@ -486,6 +679,15 @@ def _build_segments(
         avg_edge = float(
             np.mean([p.edge_degree for p in slice_preds if p.edge_degree is not None])
         )
+        avg_larynx = float(
+            np.mean([p.larynx_height for p in slice_preds if p.larynx_height is not None])
+        )
+        avg_twang = float(
+            np.mean([p.twang_degree for p in slice_preds if p.twang_degree is not None])
+        )
+        avg_tension = float(
+            np.mean([p.tension_degree for p in slice_preds if p.tension_degree is not None])
+        )
         avg_conf = float(np.mean([p.probs.get(reg, p.confidence) for p in slice_preds]))
 
         segments.append(
@@ -502,6 +704,12 @@ def _build_segments(
                 avg_breathiness=round(avg_breath, 3),
                 avg_edge_degree=round(avg_edge, 3),
                 edge_level=classify_edge_level(avg_edge, avg_breath),
+                avg_larynx_height=round(avg_larynx, 3),
+                larynx_level=classify_larynx_level(avg_larynx),
+                avg_twang_degree=round(avg_twang, 3),
+                twang_level=classify_twang_level(avg_twang),
+                avg_tension_degree=round(avg_tension, 3),
+                tension_level=classify_tension_level(avg_tension),
             )
         )
 

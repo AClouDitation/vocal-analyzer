@@ -78,6 +78,28 @@ def test_demo_vocal_detects_all_six_registers() -> None:
     assert by_reg["falsetto"].edge_level == "AIRY"
     assert by_reg["chest"].edge_level == "L1"
 
+    # Verify physiology scales:
+    # Strong Mix (strong 2.8 kHz singer's formant + heavy high closure) has higher
+    # Twang and Tension than soft breathy Falsetto.
+    assert by_reg["strong_mix"].avg_twang_degree > by_reg["falsetto"].avg_twang_degree + 0.25
+    assert by_reg["strong_mix"].avg_tension_degree > by_reg["falsetto"].avg_tension_degree + 0.30
+    assert -1.0 <= by_reg["strong_mix"].avg_larynx_height <= 1.0
+
+
+def test_larynx_height_responds_to_formant_shift_and_baseline() -> None:
+    audio, sr = generate_demo_vocal(sr=TARGET_SR)
+    base = analyze_samples(audio, sr=sr, params=ClassifierParams(larynx_neutral_f3_hz=2600.0))
+    # Raising the neutral F3 reference baseline shifts perceived larynx height downward
+    low_shifted = reclassify_analysis(base, ClassifierParams(larynx_neutral_f3_hz=3200.0))
+
+    base_larynx = float(
+        np.mean([p.larynx_height for p in base.predictions if p.larynx_height is not None])
+    )
+    shifted_larynx = float(
+        np.mean([p.larynx_height for p in low_shifted.predictions if p.larynx_height is not None])
+    )
+    assert shifted_larynx < base_larynx - 0.15
+
 
 def test_reclassify_updates_predictions_without_reextracting_dsp() -> None:
     audio, sr = generate_demo_vocal(sr=TARGET_SR)

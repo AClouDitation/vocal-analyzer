@@ -20,6 +20,9 @@ def test_web_index_and_meta() -> None:
     data = res_meta.json()
     assert len(data["registers"]) == 6
     assert len(data["edge_scale"]) == 5
+    assert len(data["larynx_scale"]) == 3
+    assert len(data["twang_scale"]) == 4
+    assert len(data["tension_scale"]) == 4
     assert "male" in data["presets"]
     assert "female" in data["presets"]
 
@@ -64,3 +67,35 @@ def test_upload_wav_and_reject_invalid_file() -> None:
         files={"file": ("broken.wav", b"not-a-valid-audio-file", "audio/wav")},
     )
     assert res_bad.status_code == 400
+
+
+def test_async_analyze_job_progress_and_completion() -> None:
+    import time
+
+    client = TestClient(create_app())
+    audio, sr = generate_demo_vocal(sr=TARGET_SR)
+    wav_bytes = audio_to_wav_bytes(audio[: sr * 2], sr=sr)
+
+    res_start = client.post(
+        "/api/jobs/analyze",
+        files={"file": ("progress_test.wav", wav_bytes, "audio/wav")},
+    )
+    assert res_start.status_code == 200
+    job_id = res_start.json()["job_id"]
+
+    final = None
+    for _ in range(100):
+        poll = client.get(f"/api/jobs/{job_id}")
+        assert poll.status_code == 200
+        body = poll.json()
+        assert 0.0 <= body["progress"] <= 100.0
+        if body["status"] == "done":
+            final = body
+            break
+        assert body["status"] == "running"
+        time.sleep(0.05)
+
+    assert final is not None
+    assert final["progress"] == 100.0
+    assert final["result"]["filename"] == "progress_test.wav"
+    assert len(final["result"]["analysis"]["frames"]) > 10

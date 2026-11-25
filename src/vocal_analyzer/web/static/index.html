@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vocal Analyzer · 人声声区分析调试台</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <header class="topbar">
@@ -26,6 +26,15 @@
   </header>
 
   <div id="statusBar" class="status-bar hidden"></div>
+  <div id="progressBarWrap" class="progress-bar-wrap hidden">
+    <div class="progress-header">
+      <span id="progressStage">正在预处理音频...</span>
+      <span id="progressMeta" class="progress-meta">0% · 0.0s</span>
+    </div>
+    <div class="progress-track">
+      <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+    </div>
+  </div>
 
   <main class="workspace">
     <!-- Left / Main Column -->
@@ -75,6 +84,7 @@
           <div class="tab-group" id="featureTabs">
             <button class="tab active" data-mode="axes" type="button">闭合 / 气声 / 边缘化</button>
             <button class="tab" data-mode="edge" type="button">边缘化量表 (L1–L5)</button>
+            <button class="tab" data-mode="phys" type="button">喉位 / 咽音 / 张力</button>
             <button class="tab" data-mode="tilt" type="button">频谱倾斜 (H1-H2 / A3 / Slope)</button>
             <button class="tab" data-mode="noise" type="button">周期与噪声 (HNR / CPP)</button>
           </div>
@@ -105,12 +115,15 @@
                 <th>平均音高</th>
                 <th>闭合/厚重度</th>
                 <th>气声度</th>
-                <th>边缘化量表</th>
+                <th>边缘化</th>
+                <th>喉位</th>
+                <th>咽音</th>
+                <th>张力</th>
               </tr>
             </thead>
             <tbody id="segmentTableBody">
               <tr>
-                <td colspan="9" class="empty-cell">请上传干声、录制一段人声，或点击「加载 6 声区测试音」开始调试。</td>
+                <td colspan="12" class="empty-cell">请上传干声、录制一段人声，或点击「加载 6 声区测试音」开始调试。</td>
               </tr>
             </tbody>
           </table>
@@ -167,6 +180,64 @@
         </div>
       </div>
 
+      <!-- Physiology Meters: Larynx Height / Twang / Vocal Fold Tension -->
+      <div class="card phys-card">
+        <div class="card-header">
+          <h2>喉位 · 咽音 · 声带张力</h2>
+          <span class="hint" id="formantSummary">F1/F2/F3 —</span>
+        </div>
+
+        <!-- 1. Larynx Height Bidirectional Meter -->
+        <div class="phys-block">
+          <div class="phys-row-top">
+            <span class="phys-label">喉位高低 (Larynx)</span>
+            <span id="larynxPill" class="edge-level-pill muted-badge">—</span>
+          </div>
+          <div class="bipolar-track">
+            <div class="bipolar-zone-low">低喉</div>
+            <div class="bipolar-zone-mid">中立</div>
+            <div class="bipolar-zone-high">高喉</div>
+            <div class="bipolar-center"></div>
+            <div class="edge-needle hidden" id="larynxNeedle"></div>
+          </div>
+          <div class="edge-ticks">
+            <span>-100% 低</span><span>0 中立</span><span>+100% 高</span>
+          </div>
+        </div>
+
+        <!-- 2. Pharyngeal Resonance / Twang -->
+        <div class="phys-block">
+          <div class="phys-row-top">
+            <span class="phys-label">咽音 / Twang</span>
+            <span id="twangPill" class="edge-level-pill muted-badge">—</span>
+          </div>
+          <div class="meter-bar-track">
+            <div class="meter-bar-fill" id="twangFill" style="width:0%;background:linear-gradient(90deg,#eab308,#f97316)"></div>
+          </div>
+          <div class="edge-ticks">
+            <span>0% 无</span><span>25 轻</span><span>50 中</span><span>75 强Twang</span><span>100%</span>
+          </div>
+        </div>
+
+        <!-- 3. Vocal Fold Tension -->
+        <div class="phys-block">
+          <div class="phys-row-top">
+            <span class="phys-label">声带张力 (Tension)</span>
+            <span id="tensionPill" class="edge-level-pill muted-badge">—</span>
+          </div>
+          <div class="edge-meter-track tension-track">
+            <div class="edge-zone" style="width:30%;background:#38bdf8">松弛</div>
+            <div class="edge-zone" style="width:30%;background:#22c55e">适中</div>
+            <div class="edge-zone" style="width:20%;background:#eab308;color:#111">较强</div>
+            <div class="edge-zone" style="width:20%;background:#ef4444">紧绷</div>
+            <div class="edge-needle hidden" id="tensionNeedle"></div>
+          </div>
+          <div class="edge-ticks">
+            <span>0%</span><span>30</span><span>60</span><span>80</span><span>100%</span>
+          </div>
+        </div>
+      </div>
+
       <!-- VST Preview X-Y Pad -->
       <div class="card xy-card">
         <div class="card-header">
@@ -197,6 +268,8 @@
           <div class="kv"><span>Breathiness</span><strong id="vBreath">—</strong></div>
           <div class="kv"><span>边缘化 Edge</span><strong id="vEdge">—</strong></div>
           <div class="kv"><span>声芯噪比</span><strong id="vCoreDb">—</strong></div>
+          <div class="kv"><span>Twang 增益</span><strong id="vTwangDb">—</strong></div>
+          <div class="kv"><span>共振峰 F3</span><strong id="vF3">—</strong></div>
         </div>
       </div>
 
@@ -222,6 +295,10 @@
           <div class="slider-item">
             <div class="slider-top"><label for="p2Slider">第二换声点 P2</label><span id="p2Val">A4 (69)</span></div>
             <input id="p2Slider" type="range" min="54" max="82" step="0.5" value="69" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="larynxF3Slider">中立喉位基准 F3 (Hz)</label><span id="larynxF3Val">2600</span></div>
+            <input id="larynxF3Slider" type="range" min="2100" max="3400" step="20" value="2600" />
           </div>
           <div class="slider-item">
             <div class="slider-top"><label for="h1h2ChestSlider">H1-H2 胸声参考 (dB)</label><span id="h1h2ChestVal">1.0</span></div>
@@ -261,6 +338,6 @@
   </main>
 
   <audio id="audioPlayer" preload="auto"></audio>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

@@ -8,6 +8,7 @@ ported cleanly to real-time C++ / VST later.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
 import numpy as np
@@ -62,6 +63,12 @@ class FrameFeatures:
     hf_ratio: float = 0.0
     noise_hf_ratio: float = 0.0
     edge_core_db: float = 0.0
+    twang_ratio_db: float = 0.0
+    twang_prominence_db: float = 0.0
+    larynx_bright_db: float = 0.0
+    f1_hz: float | None = None
+    f2_hz: float | None = None
+    f3_hz: float | None = None
     spectral_centroid_hz: float = 0.0
 
     def to_dict(self) -> dict[str, object]:
@@ -252,6 +259,80 @@ def _extract_harmonic_db(
     return float(y1 - 0.25 * (y0 - y2) * delta)
 
 
+def _levinson_durbin(r: np.ndarray, order: int) -> np.ndarray | None:
+    """Solve Toeplitz autocorrelation equations via Levinson-Durbin recursion."""
+    if r[0] <= 1e-12:
+        return None
+    a = np.zeros(order + 1, dtype=np.float64)
+    a[0] = 1.0
+    e = float(r[0])
+    for i in range(1, order + 1):
+        acc = float(r[i])
+        for j in range(1, i):
+            acc += a[j] * float(r[i - j])
+        k = -acc / e
+        if abs(k) >= 0.999:
+            return None
+        prev = a.copy()
+        a[i] = k
+        for j in range(1, i):
+            a[j] = prev[j] + k * prev[i - j]
+        e *= 1.0 - k * k
+        if e <= 1e-12:
+            return None
+    return a
+
+
+def _estimate_formants_lpc(
+    frame: np.ndarray,
+    sr: int,
+    order: int = 12,
+) -> tuple[float | None, float | None, float | None]:
+    """Estimate F1, F2, F3 (Hz) via pre-emphasized LPC on a 2x-decimated frame."""
+    # Decimate by 2 (e.g., 22050 -> 11025 Hz, Nyquist ~ 5512 Hz) for crisp F1-F4 poles
+    x = frame.astype(np.float64) - float(np.mean(frame))
+    if x.size < 64:
+        return None, None, None
+    # Simple 3-tap anti-alias smoothing + 2x downsample (portable 1:1 to C++ VST)
+    smoothed = 0.25 * x[:-2] + 0.5 * x[1:-1] + 0.25 * x[2:]
+    dec = smoothed[::2]
+    eff_sr = sr * 0.5
+
+    # Pre-emphasis to flatten glottal slope (+6 dB/oct)
+    pre = np.empty_like(dec)
+    pre[0] = dec[0]
+    pre[1:] = dec[1:] - 0.97 * dec[:-1]
+    pre = pre * np.hanning(pre.size)
+
+    # Autocorrelation lags 0..order
+    r = np.correlate(pre, pre, mode="full")[pre.size - 1 : pre.size + order]
+    coeffs = _levinson_durbin(r, order)
+    if coeffs is None:
+        return None, None, None
+
+    roots = np.roots(coeffs)
+    roots = roots[np.imag(roots) > 1e-6]
+    if roots.size == 0:
+        return None, None, None
+
+    angles = np.arctan2(np.imag(roots), np.real(roots))
+    freqs = angles * (eff_sr / (2.0 * math.pi))
+    mags = np.abs(roots)
+    bws = -(eff_sr / math.pi) * np.log(np.clip(mags, 1e-6, 0.9999))
+
+    # Keep valid vocal tract resonances
+    valid = [
+        float(f)
+        for f, bw in zip(freqs, bws, strict=True)
+        if 200.0 <= f <= 4600.0 and bw < 650.0
+    ]
+    valid.sort()
+    f1 = valid[0] if len(valid) >= 1 else None
+    f2 = valid[1] if len(valid) >= 2 else None
+    f3 = valid[2] if len(valid) >= 3 else None
+    return f1, f2, f3
+
+
 def _median_smooth_f0(f0s: list[float | None]) -> list[float | None]:
     """Apply a 3-frame median filter on voiced stretches to remove octave blips."""
     out = list(f0s)
@@ -266,6 +347,7 @@ def _median_smooth_f0(f0s: list[float | None]) -> list[float | None]:
 def extract_features(
     audio: np.ndarray,
     config: FeatureConfig | None = None,
+    progress_cb: Callable[[float, str], None] | None = None,
 ) -> list[FrameFeatures]:
     """Extract frame-by-frame acoustic features from mono audio."""
     cfg = config or FeatureConfig()
@@ -275,6 +357,7 @@ def extract_features(
         padded = audio
 
     n_frames = 1 + (padded.size - cfg.frame_size) // cfg.hop_size
+    report_step = max(1, min(40, n_frames // 25))
     window = np.hanning(cfg.frame_size).astype(np.float64)
 
     # Precompute window autocorrelation for Praat-style HNR
@@ -308,7 +391,10 @@ def extract_features(
     peak_rms_db = float(np.percentile(rms_dbs, 95)) if rms_dbs else -60.0
     active_gate_db = max(cfg.silence_dbfs, peak_rms_db + cfg.relative_silence_db)
 
-    for frame, rms_db in zip(frames_raw, rms_dbs, strict=True):
+    if progress_cb is not None:
+        progress_cb(0.02, f"提取音高 F0 (0/{n_frames} 帧)...")
+
+    for idx, (frame, rms_db) in enumerate(zip(frames_raw, rms_dbs, strict=True)):
         if rms_db < active_gate_db:
             raw_f0s.append(None)
             apers.append(1.0)
@@ -323,6 +409,9 @@ def extract_features(
             )
             raw_f0s.append(f0_hz)
             apers.append(aper)
+        if progress_cb is not None and (idx % report_step == 0 or idx == n_frames - 1):
+            frac = 0.02 + 0.38 * ((idx + 1) / max(1, n_frames))
+            progress_cb(frac, f"提取音高 F0 ({idx + 1}/{n_frames} 帧)...")
 
     smoothed_f0s = _median_smooth_f0(raw_f0s)
 
@@ -334,6 +423,11 @@ def extract_features(
     band_low = (freqs >= 70.0) & (freqs <= 4500.0)
     band_hf = (freqs >= 1500.0) & (freqs <= 4500.0)
     band_core = (freqs >= 1800.0) & (freqs <= 4500.0)
+    band_twang = (freqs >= 2200.0) & (freqs <= 4200.0)
+    band_fund_mid = (freqs >= 100.0) & (freqs <= 1800.0)
+    band_valley = (freqs >= 1000.0) & (freqs <= 2000.0)
+    band_warm = (freqs >= 200.0) & (freqs <= 900.0)
+    band_bright = (freqs >= 1200.0) & (freqs <= 3500.0)
     band_noise = (freqs >= 4500.0) & (freqs <= min(10000.0, float(freqs[-1])))
     band_a3 = (freqs >= 2000.0) & (freqs <= 3800.0)
 
@@ -341,6 +435,9 @@ def extract_features(
     for i, (frame, rms_db, f0_hz, aper) in enumerate(
         zip(frames_raw, rms_dbs, smoothed_f0s, apers, strict=True)
     ):
+        if progress_cb is not None and (i % report_step == 0 or i == n_frames - 1):
+            frac = 0.40 + 0.60 * ((i + 1) / max(1, n_frames))
+            progress_cb(frac, f"提取谐波 / HNR / CPP / 共振峰 ({i + 1}/{n_frames} 帧)...")
         time_s = (i * cfg.hop_size + cfg.frame_size * 0.5) / cfg.sr
         rms_rel_db = float(np.clip(rms_db - ref_rms_db, -35.0, 6.0))
 
@@ -353,9 +450,23 @@ def extract_features(
         low_power = float(np.sum(power[band_low])) + 1e-12
         core_power = float(np.sum(power[band_core])) + 1e-12
         noise_power = float(np.sum(power[band_noise])) + 1e-12
+        twang_power = float(np.sum(power[band_twang])) + 1e-12
+        fund_mid_power = float(np.sum(power[band_fund_mid])) + 1e-12
+        warm_power = float(np.sum(power[band_warm])) + 1e-12
+        bright_power = float(np.sum(power[band_bright])) + 1e-12
+
         hf_ratio = float(np.sum(power[band_hf]) / low_power)
         noise_hf_ratio = float(noise_power / total_power)
         edge_core_db = float(np.clip(10.0 * math.log10(core_power / noise_power), -15.0, 40.0))
+        twang_ratio_db = float(
+            np.clip(10.0 * math.log10(twang_power / fund_mid_power), -45.0, 15.0)
+        )
+        twang_peak_db = float(np.max(mag_db[band_twang])) if np.any(band_twang) else -80.0
+        valley_med_db = float(np.median(mag_db[band_valley])) if np.any(band_valley) else -80.0
+        twang_prominence_db = float(np.clip(twang_peak_db - valley_med_db, -20.0, 40.0))
+        larynx_bright_db = float(
+            np.clip(10.0 * math.log10(bright_power / warm_power), -35.0, 25.0)
+        )
         centroid = float(np.sum(freqs * mag) / (np.sum(mag) + 1e-12))
 
         if f0_hz is None:
@@ -369,10 +480,15 @@ def extract_features(
                     hf_ratio=round(hf_ratio, 4),
                     noise_hf_ratio=round(noise_hf_ratio, 4),
                     edge_core_db=round(edge_core_db, 2),
+                    twang_ratio_db=round(twang_ratio_db, 2),
+                    twang_prominence_db=round(twang_prominence_db, 2),
+                    larynx_bright_db=round(larynx_bright_db, 2),
                     spectral_centroid_hz=round(centroid, 1),
                 )
             )
             continue
+
+        f1_hz, f2_hz, f3_hz = _estimate_formants_lpc(frame, cfg.sr)
 
         midi = hz_to_midi(f0_hz)
         note = midi_to_note(midi)
@@ -434,6 +550,12 @@ def extract_features(
                 hf_ratio=round(hf_ratio, 4),
                 noise_hf_ratio=round(noise_hf_ratio, 4),
                 edge_core_db=round(edge_core_db, 2),
+                twang_ratio_db=round(twang_ratio_db, 2),
+                twang_prominence_db=round(twang_prominence_db, 2),
+                larynx_bright_db=round(larynx_bright_db, 2),
+                f1_hz=round(f1_hz, 1) if f1_hz is not None else None,
+                f2_hz=round(f2_hz, 1) if f2_hz is not None else None,
+                f3_hz=round(f3_hz, 1) if f3_hz is not None else None,
                 spectral_centroid_hz=round(centroid, 1),
             )
         )
