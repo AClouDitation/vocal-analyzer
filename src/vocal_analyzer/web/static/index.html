@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vocal Analyzer · 人声声区分析调试台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=10" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
 </head>
 <body>
   <header class="topbar">
@@ -134,7 +134,7 @@
       <div class="card diagnosis-card">
         <div class="card-header">
           <div>
-            <h2>AI 声乐诊断报告 <span class="hint">（基于完整逐段声学与机能上下文 · 点击报告中的时间戳可直接跳转试听）</span></h2>
+            <h2>AI 声乐诊断报告 <span class="hint">（基于完整逐段上下文 · 点击 <code>[Seg #N]</code> 播放对应段落，点击时间戳跳转试听）</span></h2>
           </div>
           <span class="hint" id="diagKeyStatus">检测 API Key 状态...</span>
         </div>
@@ -415,6 +415,6 @@
   </main>
 
   <audio id="audioPlayer" preload="auto"></audio>
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>

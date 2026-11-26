@@ -21,6 +21,8 @@
     featureMode: "axes",
     cursorTime: 0,
     hoverTime: null,
+    playStopAt: null,
+    playingSegIndex: null,
     lastInspectorIdx: -1,
     isPlaying: false,
     rafId: null,
@@ -1181,8 +1183,30 @@
     renderOverlays();
   }
 
-  function seekTo(timeS, autoPlay = false) {
+  function clearSegmentPlaybackHighlight() {
+    state.playStopAt = null;
+    state.playingSegIndex = null;
+    diagReportOutput.querySelectorAll(".seg-link.playing").forEach((el) => el.classList.remove("playing"));
+  }
+
+  function playSegmentByIndex(segIndex1Based) {
+    const segs = state.analysis?.segments;
+    if (!segs || segIndex1Based < 1 || segIndex1Based > segs.length) return;
+    const seg = segs[segIndex1Based - 1];
+    clearSegmentPlaybackHighlight();
+    state.playStopAt = seg.end_s;
+    state.playingSegIndex = segIndex1Based;
+    diagReportOutput
+      .querySelectorAll(`.seg-link[data-seg-idx="${segIndex1Based}"]`)
+      .forEach((el) => el.classList.add("playing"));
+    seekTo(seg.start_s, true, true);
+  }
+
+  function seekTo(timeS, autoPlay = false, keepSegmentStop = false) {
     if (!state.analysis) return;
+    if (!keepSegmentStop) {
+      clearSegmentPlaybackHighlight();
+    }
     const clamped = Math.max(0, Math.min(state.analysis.duration_s, timeS));
     state.cursorTime = clamped;
     audioEl.currentTime = clamped;
@@ -1236,6 +1260,15 @@
   function animationLoop() {
     if (!state.isPlaying) return;
     state.cursorTime = audioEl.currentTime;
+    if (state.playStopAt !== null && state.cursorTime >= state.playStopAt) {
+      audioEl.pause();
+      state.cursorTime = state.playStopAt;
+      clearSegmentPlaybackHighlight();
+      currentTimeEl.textContent = `${state.cursorTime.toFixed(2)}s`;
+      updateInspectorAtTime(state.cursorTime);
+      renderOverlays();
+      return;
+    }
     currentTimeEl.textContent = `${state.cursorTime.toFixed(2)}s`;
     if (state.hoverTime === null) {
       updateInspectorAtTime(state.cursorTime);
@@ -1259,11 +1292,13 @@
   audioEl.addEventListener("ended", () => {
     state.isPlaying = false;
     playBtn.textContent = "▶ 播放";
+    clearSegmentPlaybackHighlight();
     if (state.rafId) cancelAnimationFrame(state.rafId);
   });
 
   playBtn.addEventListener("click", () => {
     if (!state.analysis) return;
+    clearSegmentPlaybackHighlight();
     if (audioEl.paused) audioEl.play().catch(() => {});
     else audioEl.pause();
   });
@@ -1490,33 +1525,148 @@
       .replace(/"/g, "&quot;");
   }
 
+  function formatInlineLatex(expr) {
+    let cleaned = expr
+      .replace(/\\ge\b/g, "≥")
+      .replace(/\\le\b/g, "≤")
+      .replace(/\\approx\b/g, "≈")
+      .replace(/\\pm\b/g, "±")
+      .replace(/\\times\b/g, "×")
+      .replace(/\\to\b|\\rightarrow\b/g, "→")
+      .replace(/\\left|\\right/g, "")
+      .replace(/\\text\{([^}]+)\}/g, "$1")
+      .replace(/\\mathrm\{([^}]+)\}/g, "$1")
+      .replace(/\\%/g, "%")
+      .replace(/\\#/g, "#")
+      .replace(/([A-Za-z#]+)_\{([^}]+)\}/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z#]+)_([A-Za-z0-9#]+)/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z0-9]+)\^\{([^}]+)\}/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9]+)\^([A-Za-z0-9+\-]+)/g, "$1<sup>$2</sup>")
+      .replace(/[{}]/g, "")
+      .trim();
+    return `<span class="math-inline">${cleaned}</span>`;
+  }
+
+  function makeSegmentButtonHtml(segNumStr) {
+    const idx = parseInt(segNumStr, 10);
+    const segs = state.analysis?.segments || [];
+    if (!Number.isFinite(idx) || idx < 1 || idx > segs.length) {
+      return `<code>[Seg #${segNumStr}]</code>`;
+    }
+    const seg = segs[idx - 1];
+    const reg = state.regMap[seg.register];
+    const color = reg ? reg.color : "#3b82f6";
+    const regName = reg ? reg.zh_name : seg.register;
+    const range = `${seg.start_s.toFixed(2)}s–${seg.end_s.toFixed(2)}s`;
+    return (
+      `<button type="button" class="seg-link" data-seg-idx="${idx}" ` +
+      `style="--seg-color:${color}" ` +
+      `title="点击播放第 ${idx} 段 (${range} · ${regName} · ${seg.avg_note})">` +
+      `▶ Seg #${idx} · ${regName} (${seg.avg_note})</button>`
+    );
+  }
+
   function renderMarkdownWithTimestamps(md) {
     const lines = md.split(/\r?\n/);
     const out = [];
     let inList = false;
+    let inTable = false;
+
+    const closeOpen = () => {
+      if (inList) { out.push("</ul>"); inList = false; }
+      if (inTable) { out.push("</tbody></table>"); inTable = false; }
+    };
 
     const formatInline = (text) => {
       let html = escapeHtml(text);
-      html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+
+      // Protect generated HTML & code spans from overlapping regex passes
+      const placeholders = [];
+      const hold = (snippet) => {
+        const key = `\u0000PH${placeholders.length}\u0000`;
+        placeholders.push(snippet);
+        return key;
+      };
+
+      // 1. Canonical [Seg #N] (also tolerate backtick-wrapped `[Seg #N]`, `Seg #N`, or 第N段)
+      html = html.replace(/`?\[(?:Seg|Segment)\s*#?(\d+)\]`?/gi, (_, n) =>
+        hold(makeSegmentButtonHtml(n))
+      );
+      html = html.replace(/\b(?:Seg|Segment)\s*#(\d+)\b/gi, (_, n) =>
+        hold(makeSegmentButtonHtml(n))
+      );
+      html = html.replace(/第\s*(\d+)\s*段/g, (_, n) => hold(makeSegmentButtonHtml(n)));
+
+      // 2. Inline code spans
+      html = html.replace(/`([^`]+)`/g, (_, code) => hold(`<code>${code}</code>`));
+
+      // 3. Inline LaTeX $...$ (e.g. $F4$, $F_4$, $D_3 - C_5$, $H_1 - H_2$)
+      html = html.replace(/\$\$([^$]+)\$\$/g, (_, expr) => hold(formatInlineLatex(expr)));
+      html = html.replace(/\$([^$\n]+?)\$/g, (_, expr) => hold(formatInlineLatex(expr)));
+
+      // 4. Bold & italic
       html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-      // Turn timestamps like 150.20s or 12.5s into clickable seek buttons
+      html = html.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+
+      // 5. Timestamps like 150.20s or 12.5s -> clickable seek buttons
       html = html.replace(
         /(^|[^\w.])(\d{1,4}(?:\.\d{1,2})?)s\b/g,
         '$1<button type="button" class="ts-link" data-seek="$2">$2s</button>'
       );
-      return html;
+
+      // Restore placeholders
+      return html.replace(/\u0000PH(\d+)\u0000/g, (_, i) => placeholders[Number(i)]);
     };
 
-    for (const rawLine of lines) {
-      const line = rawLine.trimEnd();
-      if (/^###\s+/.test(line)) {
-        if (inList) { out.push("</ul>"); inList = false; }
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li].trimEnd();
+      const trimmed = line.trim();
+
+      if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+        const cells = trimmed
+          .slice(1, -1)
+          .split("|")
+          .map((c) => c.trim());
+        const isSeparator = cells.every((c) => /^:?-{2,}:?$/.test(c));
+        if (isSeparator) continue;
+        if (!inTable) {
+          if (inList) { out.push("</ul>"); inList = false; }
+          const nextTrim = (lines[li + 1] || "").trim();
+          const hasSepNext =
+            nextTrim.startsWith("|") &&
+            nextTrim
+              .slice(1, -1)
+              .split("|")
+              .every((c) => /^:?-{2,}:?$/.test(c.trim()));
+          out.push("<table>");
+          if (hasSepNext) {
+            out.push(`<thead><tr>${cells.map((c) => `<th>${formatInline(c)}</th>`).join("")}</tr></thead><tbody>`);
+          } else {
+            out.push(`<tbody><tr>${cells.map((c) => `<td>${formatInline(c)}</td>`).join("")}</tr>`);
+          }
+          inTable = true;
+        } else {
+          out.push(`<tr>${cells.map((c) => `<td>${formatInline(c)}</td>`).join("")}</tr>`);
+        }
+        continue;
+      }
+
+      if (inTable) {
+        out.push("</tbody></table>");
+        inTable = false;
+      }
+
+      if (/^-{3,}$/.test(trimmed) || /^\*{3,}$/.test(trimmed)) {
+        closeOpen();
+        out.push("<hr />");
+      } else if (/^###\s+/.test(line)) {
+        closeOpen();
         out.push(`<h3>${formatInline(line.replace(/^###\s+/, ""))}</h3>`);
       } else if (/^##\s+/.test(line)) {
-        if (inList) { out.push("</ul>"); inList = false; }
+        closeOpen();
         out.push(`<h2>${formatInline(line.replace(/^##\s+/, ""))}</h2>`);
       } else if (/^#\s+/.test(line)) {
-        if (inList) { out.push("</ul>"); inList = false; }
+        closeOpen();
         out.push(`<h1>${formatInline(line.replace(/^#\s+/, ""))}</h1>`);
       } else if (/^\s*[-*]\s+/.test(line)) {
         if (!inList) { out.push("<ul>"); inList = true; }
@@ -1524,14 +1674,14 @@
       } else if (/^\s*\d+\.\s+/.test(line)) {
         if (!inList) { out.push("<ul>"); inList = true; }
         out.push(`<li>${formatInline(line.replace(/^\s*\d+\.\s+/, ""))}</li>`);
-      } else if (line.trim() === "") {
-        if (inList) { out.push("</ul>"); inList = false; }
+      } else if (trimmed === "") {
+        closeOpen();
       } else {
-        if (inList) { out.push("</ul>"); inList = false; }
+        closeOpen();
         out.push(`<p>${formatInline(line)}</p>`);
       }
     }
-    if (inList) out.push("</ul>");
+    closeOpen();
     return out.join("\n");
   }
 
@@ -1552,11 +1702,20 @@
   });
 
   diagReportOutput.addEventListener("click", (ev) => {
-    const btn = ev.target.closest(".ts-link");
-    if (!btn) return;
-    const sec = parseFloat(btn.dataset.seek);
-    if (!Number.isNaN(sec)) {
-      seekTo(sec, true);
+    const segBtn = ev.target.closest(".seg-link");
+    if (segBtn) {
+      const segIdx = parseInt(segBtn.dataset.segIdx, 10);
+      if (!Number.isNaN(segIdx)) {
+        playSegmentByIndex(segIdx);
+      }
+      return;
+    }
+    const tsBtn = ev.target.closest(".ts-link");
+    if (tsBtn) {
+      const sec = parseFloat(tsBtn.dataset.seek);
+      if (!Number.isNaN(sec)) {
+        seekTo(sec, true);
+      }
     }
   });
 

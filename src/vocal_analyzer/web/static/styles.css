@@ -1005,6 +1005,67 @@ tbody tr:hover {
   color: #fff;
 }
 
+.seg-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #172033;
+  color: #f8fafc;
+  border: 1px solid var(--seg-color, #3b82f6);
+  border-left: 3px solid var(--seg-color, #3b82f6);
+  border-radius: 5px;
+  padding: 1px 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  margin: 0 2px;
+  vertical-align: baseline;
+  transition: background 0.12s, transform 0.1s;
+}
+
+.seg-link:hover {
+  background: var(--seg-color, #2563eb);
+  color: #fff;
+}
+
+.seg-link.playing {
+  background: var(--seg-color, #2563eb);
+  color: #fff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+
+.diag-report hr {
+  border: none;
+  border-top: 1px solid #1e293b;
+  margin: 12px 0;
+}
+
+.diag-report table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 12px;
+}
+
+.diag-report th,
+.diag-report td {
+  border: 1px solid #263045;
+  padding: 5px 8px;
+  text-align: left;
+}
+
+.diag-report th {
+  background: #151b28;
+  color: #93c5fd;
+}
+
+.math-inline {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #e0f2fe;
+  font-weight: 600;
+}
+
 @media (max-width: 720px) {
   .diag-controls {
     grid-template-columns: 1fr;
