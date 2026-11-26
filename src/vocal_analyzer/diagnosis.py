@@ -389,6 +389,11 @@ def build_diagnosis_context(
             "auto_calibration": (
                 result.calibration.to_dict() if result.calibration is not None else None
             ),
+            "vocal_separation": (
+                result.separation_stats.to_dict()
+                if result.separation_stats is not None and result.separation_stats.enabled
+                else None
+            ),
             "user_notes": user_notes.strip() or None,
         },
         "global_summary": global_summary,

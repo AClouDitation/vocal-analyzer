@@ -261,22 +261,26 @@ body {
 
 .transport-card {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
 }
 
 .transport-controls {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .time-display {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   font-size: 13px;
+  white-space: nowrap;
+  min-width: 112px;
+  flex-shrink: 0;
 }
 
 .filename-chip {
@@ -285,31 +289,35 @@ body {
   background: var(--surface-2);
   padding: 3px 8px;
   border-radius: 99px;
-  max-width: 220px;
+  max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  margin-left: auto;
 }
 
 .live-readout {
   display: flex;
   align-items: center;
-  gap: 16px;
-  flex: 1;
-  justify-content: flex-end;
-  flex-wrap: wrap;
+  gap: 14px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(42, 48, 64, 0.7);
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .readout-box {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex-shrink: 0;
 }
 
 .readout-box .label {
   font-size: 10.5px;
   color: var(--muted);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .register-badge {
@@ -319,10 +327,18 @@ body {
   padding: 3px 10px;
   border-radius: 6px;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 12.5px;
   color: #fff;
-  min-width: 112px;
+  width: 128px;
   justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+#liveEdgeBadge {
+  width: 168px;
 }
 
 .muted-badge {
@@ -334,13 +350,18 @@ body {
   font-size: 14px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  min-width: 100px;
+  width: 132px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .prob-bars {
   display: grid;
-  grid-template-columns: repeat(3, 108px);
-  gap: 4px 8px;
+  grid-template-columns: repeat(3, minmax(92px, 1fr));
+  gap: 4px 10px;
+  flex: 1;
+  min-width: 280px;
 }
 
 .prob-item {
@@ -348,6 +369,7 @@ body {
   flex-direction: column;
   gap: 2px;
   font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .prob-item-top {
@@ -608,6 +630,7 @@ tbody tr:hover {
   font-size: 11px;
   color: var(--muted);
   margin-bottom: 8px;
+  min-height: 32px;
 }
 
 .edge-subbars {
@@ -1064,6 +1087,118 @@ tbody tr:hover {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color: #e0f2fe;
   font-weight: 600;
+}
+
+/* A/B Audio Switch & Denoise/Gate Controls */
+.ab-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.ab-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ab-btn.active {
+  background: #0f766e;
+  color: #f0fdfa;
+}
+
+.ab-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.denoise-toggles {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.denoise-stats {
+  background: #0f1b1a;
+  border: 1px solid #1e4742;
+  border-radius: 7px;
+  padding: 6px 9px;
+  font-size: 11px;
+  color: #99f6e4;
+  margin-bottom: 10px;
+  line-height: 1.4;
+}
+
+/* AI Vocal Separation Card */
+.sep-device-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: #172554;
+  border: 1px solid #3b82f6;
+  color: #bfdbfe;
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sep-device-badge.gpu {
+  background: #052e16;
+  border-color: #22c55e;
+  color: #bbf7d0;
+}
+
+.sep-model-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.sep-model-field label {
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+
+.sep-model-field select {
+  width: 100%;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.sep-model-desc {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.sep-stats {
+  background: #131c31;
+  border: 1px solid #2b4570;
+  border-radius: 7px;
+  padding: 6px 9px;
+  font-size: 11px;
+  color: #bfdbfe;
+  margin-top: 6px;
+  line-height: 1.45;
+}
+
+.full-width-btn {
+  width: 100%;
+  margin-top: 10px;
 }
 
 @media (max-width: 720px) {

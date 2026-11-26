@@ -12,6 +12,7 @@ import uvicorn
 
 from vocal_analyzer import __version__
 from vocal_analyzer.classifier import VOICE_PRESETS, ClassifierParams
+from vocal_analyzer.denoise import DenoiseConfig
 from vocal_analyzer.diagnosis import (
     DEFAULT_GEMINI_MODEL,
     build_diagnosis_context,
@@ -19,6 +20,12 @@ from vocal_analyzer.diagnosis import (
 )
 from vocal_analyzer.pipeline import analyze_audio
 from vocal_analyzer.registers import REGISTER_INFO, VocalRegister
+from vocal_analyzer.separation import (
+    DEFAULT_SEPARATION_MODEL,
+    SEPARATION_MODELS,
+    SeparationConfig,
+    get_separation_runtime_info,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,6 +42,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--list-registers",
         action="store_true",
         help="List all supported vocal registers and exit.",
+    )
+    parser.add_argument(
+        "--list-sep-models",
+        action="store_true",
+        help="List available AI vocal separation models and compute device, then exit.",
     )
 
     subparsers = parser.add_subparsers(dest="command")
@@ -66,6 +78,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="Voice range preset or 'auto' to estimate personal P1/P2/F3 (default: auto)",
     )
     analyze_parser.add_argument(
+        "--separate",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Separate clean vocal track via AI model before analysis (default: --separate).",
+    )
+    analyze_parser.add_argument(
+        "--sep-model",
+        default=DEFAULT_SEPARATION_MODEL,
+        help=(
+            f"Vocal separation model ID or filename (default: {DEFAULT_SEPARATION_MODEL}). "
+            f"Choices: {', '.join(m.id for m in SEPARATION_MODELS)}"
+        ),
+    )
+    analyze_parser.add_argument(
+        "--denoise",
+        action="store_true",
+        help="Enable HPF + spectral denoise + Attack/Hold/Release noise gate before analysis.",
+    )
+    analyze_parser.add_argument(
+        "--gate-threshold",
+        type=float,
+        default=-40.0,
+        help="Noise gate threshold in dBFS (default: -40.0)",
+    )
+    analyze_parser.add_argument(
+        "--gate-attack",
+        type=float,
+        default=8.0,
+        help="Noise gate attack time in ms (default: 8.0)",
+    )
+    analyze_parser.add_argument(
+        "--gate-release",
+        type=float,
+        default=120.0,
+        help="Noise gate release time in ms (default: 120.0)",
+    )
+    analyze_parser.add_argument(
         "--json-out",
         type=Path,
         default=None,
@@ -83,6 +132,17 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("auto", *VOICE_PRESETS.keys()),
         default="auto",
         help="Voice range preset or 'auto' (default: auto)",
+    )
+    diag_parser.add_argument(
+        "--separate",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Separate clean vocal track via AI model before analysis (default: --separate).",
+    )
+    diag_parser.add_argument(
+        "--sep-model",
+        default=DEFAULT_SEPARATION_MODEL,
+        help=f"Vocal separation model ID or filename (default: {DEFAULT_SEPARATION_MODEL})",
     )
     diag_parser.add_argument(
         "--model",
@@ -124,15 +184,53 @@ def format_register_table() -> str:
     return "\n".join(lines)
 
 
-def _cmd_analyze(audio_path: Path, preset: str, json_out: Path | None) -> int:
+def format_separation_models_table() -> str:
+    info = get_separation_runtime_info()
+    lines = [
+        f"Vocal separation runtime: available={info['available']}, device={info['device']}",
+        f"Model cache dir: {info['model_dir']}",
+        "Supported vocal separation models:",
+    ]
+    for m in info["models"]:  # type: ignore[union-attr]
+        tag = "[cached]" if m["cached"] else "[auto-download]"
+        lines.append(f"  - {m['id']:22s} | {tag:15s} | {m['label']} ({m['filename']})")
+    return "\n".join(lines)
+
+
+def _cmd_analyze(
+    audio_path: Path,
+    preset: str,
+    json_out: Path | None,
+    denoise_config: DenoiseConfig | None = None,
+    separation_config: SeparationConfig | None = None,
+) -> int:
     if not audio_path.exists():
         raise SystemExit(f"Audio file not found: {audio_path}")
 
     auto_cal = preset == "auto"
     params = ClassifierParams() if auto_cal else ClassifierParams.from_preset(preset)
-    result = analyze_audio(audio_path, params=params, auto_calibrate=auto_cal)
+    result = analyze_audio(
+        audio_path,
+        params=params,
+        auto_calibrate=auto_cal,
+        denoise_config=denoise_config,
+        separation_config=separation_config,
+    )
 
     print(f"File: {audio_path} ({result.duration_s:.2f}s @ {result.sample_rate} Hz)")
+    if result.separation_stats is not None and result.separation_stats.enabled:
+        sp = result.separation_stats
+        print(
+            f"Vocal Separation: {sp.model_label} [{sp.device}] in {sp.elapsed_s:.2f}s "
+            f"(removed {sp.removed_energy_pct:.1f}% non-vocal energy)"
+        )
+    if result.denoise_stats is not None and result.denoise_stats.enabled:
+        st = result.denoise_stats
+        print(
+            f"Denoise/Gate: noise floor {st.noise_floor_before_db:.1f} -> "
+            f"{st.noise_floor_after_db:.1f} dBFS (-{st.noise_reduction_db:.1f} dB), "
+            f"gate closed {st.gate_closed_pct:.1f}%"
+        )
     if result.calibration is not None:
         cal = result.calibration
         print(
@@ -176,13 +274,19 @@ def _cmd_diagnose(
     out: Path | None,
     context_only: bool,
     debug: bool = False,
+    separation_config: SeparationConfig | None = None,
 ) -> int:
     if not audio_path.exists():
         raise SystemExit(f"Audio file not found: {audio_path}")
 
     auto_cal = preset == "auto"
     params = ClassifierParams() if auto_cal else ClassifierParams.from_preset(preset)
-    result = analyze_audio(audio_path, params=params, auto_calibrate=auto_cal)
+    result = analyze_audio(
+        audio_path,
+        params=params,
+        auto_calibrate=auto_cal,
+        separation_config=separation_config,
+    )
 
     if context_only:
         ctx = build_diagnosis_context(result, filename=audio_path.name, user_notes=notes)
@@ -222,6 +326,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(format_register_table())
         return 0
 
+    if args.list_sep_models:
+        print(format_separation_models_table())
+        return 0
+
     if args.command == "web":
         if args.debug:
             os.environ["VOCAL_ANALYZER_DEBUG"] = "1"
@@ -234,9 +342,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "analyze":
-        return _cmd_analyze(args.audio_path, args.preset, args.json_out)
+        sep_cfg = SeparationConfig(enabled=args.separate, model=args.sep_model)
+        dn_cfg = DenoiseConfig(
+            enabled=args.denoise,
+            gate_threshold_db=args.gate_threshold,
+            gate_attack_ms=args.gate_attack,
+            gate_release_ms=args.gate_release,
+        )
+        return _cmd_analyze(args.audio_path, args.preset, args.json_out, dn_cfg, sep_cfg)
 
     if args.command == "diagnose":
+        sep_cfg = SeparationConfig(enabled=args.separate, model=args.sep_model)
         return _cmd_diagnose(
             args.audio_path,
             args.preset,
@@ -245,6 +361,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.out,
             args.context_only,
             args.debug,
+            sep_cfg,
         )
 
     parser.print_help()

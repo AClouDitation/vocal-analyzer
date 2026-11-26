@@ -12,13 +12,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
+import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from vocal_analyzer import __version__
-from vocal_analyzer.audio import TARGET_SR, audio_to_wav_bytes, generate_demo_vocal, load_audio
+from vocal_analyzer.audio import (
+    TARGET_SR,
+    audio_to_wav_bytes,
+    generate_demo_vocal,
+    load_audio_native,
+    to_mono_resampled,
+)
 from vocal_analyzer.classifier import (
     EDGE_SCALE_LEVELS,
     LARYNX_SCALE_LEVELS,
@@ -27,6 +34,7 @@ from vocal_analyzer.classifier import (
     VOICE_PRESETS,
     ClassifierParams,
 )
+from vocal_analyzer.denoise import DenoiseConfig, preprocess_audio
 from vocal_analyzer.diagnosis import (
     DEFAULT_GEMINI_MODEL,
     GEMINI_MODEL_OPTIONS,
@@ -38,6 +46,13 @@ from vocal_analyzer.diagnosis import (
 )
 from vocal_analyzer.pipeline import AnalysisResult, analyze_samples, reclassify_analysis
 from vocal_analyzer.registers import REGISTER_INFO, VocalRegister
+from vocal_analyzer.separation import (
+    DEFAULT_SEPARATION_MODEL,
+    SeparationConfig,
+    SeparationStats,
+    get_separation_runtime_info,
+    separate_vocals,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_CACHED_SESSIONS = 8
@@ -76,6 +91,55 @@ class ClassifierParamsSchema(BaseModel):
         )
 
 
+class DenoiseConfigSchema(BaseModel):
+    enabled: bool = True
+    highpass_hz: float = Field(default=75.0, ge=0.0, le=250.0)
+    denoise_strength: float = Field(default=0.45, ge=0.0, le=1.0)
+    spectral_floor_db: float = Field(default=-22.0, ge=-48.0, le=-3.0)
+    gate_enabled: bool = True
+    gate_threshold_db: float = Field(default=-40.0, ge=-72.0, le=-6.0)
+    gate_hysteresis_db: float = Field(default=4.0, ge=0.0, le=16.0)
+    gate_attack_ms: float = Field(default=8.0, ge=0.5, le=150.0)
+    gate_hold_ms: float = Field(default=60.0, ge=0.0, le=400.0)
+    gate_release_ms: float = Field(default=120.0, ge=5.0, le=800.0)
+    gate_range_db: float = Field(default=-45.0, ge=-80.0, le=0.0)
+
+    def to_dataclass(self) -> DenoiseConfig:
+        return DenoiseConfig(
+            enabled=self.enabled,
+            highpass_hz=self.highpass_hz,
+            denoise_strength=self.denoise_strength,
+            spectral_floor_db=self.spectral_floor_db,
+            gate_enabled=self.gate_enabled,
+            gate_threshold_db=self.gate_threshold_db,
+            gate_hysteresis_db=self.gate_hysteresis_db,
+            gate_attack_ms=self.gate_attack_ms,
+            gate_hold_ms=self.gate_hold_ms,
+            gate_release_ms=self.gate_release_ms,
+            gate_range_db=self.gate_range_db,
+        )
+
+
+class SeparationConfigSchema(BaseModel):
+    enabled: bool = True
+    model: str = Field(default=DEFAULT_SEPARATION_MODEL, min_length=2, max_length=200)
+    use_autocast: bool = True
+
+    def to_dataclass(self) -> SeparationConfig:
+        return SeparationConfig(
+            enabled=self.enabled,
+            model=self.model,
+            use_autocast=self.use_autocast,
+        )
+
+
+class ReprocessRequestSchema(BaseModel):
+    separation: SeparationConfigSchema | None = None
+    denoise: DenoiseConfigSchema = Field(default_factory=DenoiseConfigSchema)
+    params: ClassifierParamsSchema = Field(default_factory=ClassifierParamsSchema)
+    auto_calibrate: bool = True
+
+
 class DiagnosisRequestSchema(BaseModel):
     model: str = Field(default=DEFAULT_GEMINI_MODEL, min_length=2, max_length=120)
     api_key: str | None = Field(default=None)
@@ -85,7 +149,14 @@ class DiagnosisRequestSchema(BaseModel):
 @dataclass
 class _SessionEntry:
     filename: str
+    raw_native_audio: np.ndarray
+    raw_native_sr: int
+    raw_audio: np.ndarray
+    sample_rate: int
+    raw_wav_bytes: bytes
+    vocal_wav_bytes: bytes
     wav_bytes: bytes
+    separated_cache: dict[str, tuple[np.ndarray, SeparationStats, bytes]]
     result: AnalysisResult
 
 
@@ -113,17 +184,36 @@ def create_app(debug: bool | None = None) -> FastAPI:
     jobs: OrderedDict[str, _JobState] = OrderedDict()
     lock = threading.Lock()
 
-    def _store_session(filename: str, wav_bytes: bytes, result: AnalysisResult) -> str:
-        session_id = uuid.uuid4().hex[:12]
+    def _store_session(
+        filename: str,
+        raw_native_audio: np.ndarray,
+        raw_native_sr: int,
+        raw_audio: np.ndarray,
+        sample_rate: int,
+        raw_wav_bytes: bytes,
+        vocal_wav_bytes: bytes,
+        processed_wav_bytes: bytes,
+        separated_cache: dict[str, tuple[np.ndarray, SeparationStats, bytes]],
+        result: AnalysisResult,
+        session_id: str | None = None,
+    ) -> str:
+        sid = session_id or uuid.uuid4().hex[:12]
         with lock:
-            sessions[session_id] = _SessionEntry(
+            sessions[sid] = _SessionEntry(
                 filename=filename,
-                wav_bytes=wav_bytes,
+                raw_native_audio=raw_native_audio,
+                raw_native_sr=raw_native_sr,
+                raw_audio=raw_audio,
+                sample_rate=sample_rate,
+                raw_wav_bytes=raw_wav_bytes,
+                vocal_wav_bytes=vocal_wav_bytes,
+                wav_bytes=processed_wav_bytes,
+                separated_cache=separated_cache,
                 result=result,
             )
             while len(sessions) > MAX_CACHED_SESSIONS:
                 sessions.popitem(last=False)
-        return session_id
+        return sid
 
     def _create_job(stage: str = "等待处理...") -> _JobState:
         job_id = uuid.uuid4().hex[:12]
@@ -150,6 +240,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
 
     @app.get("/api/meta")
     async def get_meta() -> dict[str, object]:
+        sep_runtime = get_separation_runtime_info()
         return {
             "version": __version__,
             "debug": debug_enabled,
@@ -160,12 +251,145 @@ def create_app(debug: bool | None = None) -> FastAPI:
             "tension_scale": list(TENSION_SCALE_LEVELS),
             "presets": VOICE_PRESETS,
             "default_params": ClassifierParams().to_dict(),
+            "default_separation": SeparationConfig(
+                enabled=bool(sep_runtime["available"]),
+                model=DEFAULT_SEPARATION_MODEL,
+            ).to_dict(),
+            "separation": sep_runtime,
+            "default_denoise": DenoiseConfig().to_dict(),
             "gemini": {
                 "default_model": DEFAULT_GEMINI_MODEL,
                 "models": list(GEMINI_MODEL_OPTIONS),
                 "has_server_api_key": bool(resolve_gemini_api_key()),
             },
         }
+
+    def _session_response(
+        session_id: str,
+        filename: str,
+        result: AnalysisResult,
+    ) -> dict[str, object]:
+        rev = uuid.uuid4().hex[:6]
+        return {
+            "session_id": session_id,
+            "filename": filename,
+            "audio_url": f"/api/sessions/{session_id}/audio?mode=processed&rev={rev}",
+            "vocals_audio_url": f"/api/sessions/{session_id}/audio?mode=vocals&rev={rev}",
+            "raw_audio_url": f"/api/sessions/{session_id}/audio?mode=raw&rev={rev}",
+            "analysis": result.to_dict(),
+        }
+
+    def _run_pipeline_and_store(
+        filename: str,
+        raw_native_audio: np.ndarray,
+        raw_native_sr: int,
+        raw_audio: np.ndarray,
+        sr: int,
+        cls_params: ClassifierParams,
+        dn_cfg: DenoiseConfig,
+        sep_cfg: SeparationConfig,
+        auto_calibrate: bool,
+        progress_cb=None,
+        existing_session_id: str | None = None,
+        existing_raw_wav: bytes | None = None,
+        existing_sep_cache: dict[str, tuple[np.ndarray, SeparationStats, bytes]] | None = None,
+    ) -> dict[str, object]:
+        raw_wav = existing_raw_wav or audio_to_wav_bytes(raw_audio, sr=sr)
+        sep_cache: dict[str, tuple[np.ndarray, SeparationStats, bytes]] = (
+            dict(existing_sep_cache) if existing_sep_cache is not None else {}
+        )
+
+        # Stage 0: AI Vocal Separation (with per-model stem cache so tweaking
+        # denoise/gate sliders never re-runs GPU separation unnecessarily)
+        if sep_cfg.enabled:
+            cache_key = sep_cfg.model
+            if cache_key in sep_cache:
+                vocal_mono, sep_stats, vocal_wav = sep_cache[cache_key]
+                if progress_cb is not None:
+                    progress_cb(0.12, f"复用已分离人声轨 ({sep_stats.model_label})...")
+                after_sep = 0.14
+            else:
+                sep_out = separate_vocals(
+                    raw_native_audio,
+                    sr=raw_native_sr,
+                    config=sep_cfg,
+                    progress_cb=(
+                        (lambda frac, st: progress_cb(0.02 + 0.44 * frac, st))
+                        if progress_cb is not None
+                        else None
+                    ),
+                )
+                vocal_mono, _ = to_mono_resampled(sep_out.audio, sr=raw_native_sr, target_sr=sr)
+                vocal_wav = audio_to_wav_bytes(vocal_mono, sr=sr)
+                sep_stats = sep_out.stats
+                sep_cache[cache_key] = (vocal_mono, sep_stats, vocal_wav)
+                after_sep = 0.48
+        else:
+            sep_stats = separate_vocals(raw_native_audio, sr=raw_native_sr, config=sep_cfg).stats
+            vocal_mono = raw_audio
+            vocal_wav = raw_wav
+            after_sep = 0.04
+
+        rem = 0.94 - after_sep
+        if progress_cb is not None:
+            progress_cb(
+                after_sep + 0.04 * rem,
+                "音频降噪与噪声门限滤波 (HPF / Denoise / Gate)...",
+            )
+        dn_out = preprocess_audio(vocal_mono, sr=sr, config=dn_cfg)
+        result = analyze_samples(
+            dn_out.audio,
+            sr=sr,
+            params=cls_params,
+            progress_cb=(
+                (lambda frac, st: progress_cb(after_sep + (0.10 + 0.88 * frac) * rem, st))
+                if progress_cb is not None
+                else None
+            ),
+            auto_calibrate=auto_calibrate,
+            denoise_config=DenoiseConfig(enabled=False),
+            separation_config=SeparationConfig(enabled=False),
+        )
+        result.separation_config = sep_cfg
+        result.separation_stats = sep_stats
+        result.denoise_config = dn_cfg
+        result.denoise_stats = dn_out.stats
+        result.gate_envelope = dn_out.gate_envelope
+
+        if progress_cb is not None:
+            progress_cb(0.95, "编码对比播放音频 (Processed / Vocals / Raw WAV)...")
+        proc_wav = audio_to_wav_bytes(dn_out.audio, sr=sr) if dn_cfg.enabled else vocal_wav
+        sid = _store_session(
+            filename=filename,
+            raw_native_audio=raw_native_audio,
+            raw_native_sr=raw_native_sr,
+            raw_audio=raw_audio,
+            sample_rate=sr,
+            raw_wav_bytes=raw_wav,
+            vocal_wav_bytes=vocal_wav,
+            processed_wav_bytes=proc_wav,
+            separated_cache=sep_cache,
+            result=result,
+            session_id=existing_session_id,
+        )
+        return _session_response(sid, filename, result)
+
+    def _parse_separation_form(
+        separation_json: str | None,
+        separate: bool | None,
+    ) -> SeparationConfig:
+        if separation_json:
+            try:
+                return SeparationConfigSchema.model_validate(
+                    json.loads(separation_json)
+                ).to_dataclass()
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid separation JSON: {exc}"
+                ) from exc
+        if separate is not None:
+            return SeparationConfig(enabled=bool(separate))
+        return SeparationConfig(enabled=False)
 
     @app.post("/api/demo")
     async def run_demo(
@@ -174,20 +398,25 @@ def create_app(debug: bool | None = None) -> FastAPI:
     ) -> dict[str, object]:
         audio, sr = generate_demo_vocal(sr=TARGET_SR)
         cls_params = params.to_dataclass() if params is not None else ClassifierParams()
-        result = analyze_samples(audio, sr=sr, params=cls_params, auto_calibrate=auto_calibrate)
-        wav_bytes = audio_to_wav_bytes(audio, sr=sr)
-        session_id = _store_session("demo_6_registers.wav", wav_bytes, result)
-        return {
-            "session_id": session_id,
-            "filename": "demo_6_registers.wav",
-            "audio_url": f"/api/sessions/{session_id}/audio",
-            "analysis": result.to_dict(),
-        }
+        return _run_pipeline_and_store(
+            filename="demo_6_registers.wav",
+            raw_native_audio=audio[:, None],
+            raw_native_sr=sr,
+            raw_audio=audio,
+            sr=sr,
+            cls_params=cls_params,
+            dn_cfg=DenoiseConfig(enabled=False),
+            sep_cfg=SeparationConfig(enabled=False),
+            auto_calibrate=auto_calibrate,
+        )
 
     @app.post("/api/analyze")
     async def analyze_upload(
         file: Annotated[UploadFile, File()],
         params_json: Annotated[str | None, Form()] = None,
+        denoise_json: Annotated[str | None, Form()] = None,
+        separation_json: Annotated[str | None, Form()] = None,
+        separate: Annotated[bool | None, Form()] = None,
         auto_calibrate: Annotated[bool, Form()] = True,
     ) -> dict[str, object]:
         raw = await file.read()
@@ -202,8 +431,20 @@ def create_app(debug: bool | None = None) -> FastAPI:
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=f"Invalid params JSON: {exc}") from exc
 
+        dn_cfg = DenoiseConfig()
+        if denoise_json:
+            try:
+                dn_cfg = DenoiseConfigSchema.model_validate(json.loads(denoise_json)).to_dataclass()
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid denoise JSON: {exc}"
+                ) from exc
+
+        sep_cfg = _parse_separation_form(separation_json, separate)
+
         try:
-            audio, sr = load_audio(raw, target_sr=TARGET_SR)
+            native_audio, native_sr = load_audio_native(raw)
+            audio, sr = to_mono_resampled(native_audio, sr=native_sr, target_sr=TARGET_SR)
         except Exception as exc:
             raise HTTPException(
                 status_code=400,
@@ -213,16 +454,18 @@ def create_app(debug: bool | None = None) -> FastAPI:
                 ),
             ) from exc
 
-        result = analyze_samples(audio, sr=sr, params=cls_params, auto_calibrate=auto_calibrate)
-        wav_bytes = audio_to_wav_bytes(audio, sr=sr)
         filename = file.filename or "recording.wav"
-        session_id = _store_session(filename, wav_bytes, result)
-        return {
-            "session_id": session_id,
-            "filename": filename,
-            "audio_url": f"/api/sessions/{session_id}/audio",
-            "analysis": result.to_dict(),
-        }
+        return _run_pipeline_and_store(
+            filename=filename,
+            raw_native_audio=native_audio,
+            raw_native_sr=native_sr,
+            raw_audio=audio,
+            sr=sr,
+            cls_params=cls_params,
+            dn_cfg=dn_cfg,
+            sep_cfg=sep_cfg,
+            auto_calibrate=auto_calibrate,
+        )
 
     @app.post("/api/jobs/demo")
     async def start_demo_job(
@@ -236,26 +479,23 @@ def create_app(debug: bool | None = None) -> FastAPI:
             try:
                 _update_job(job, 6.0, "合成 6 声区测试音频...")
                 audio, sr = generate_demo_vocal(sr=TARGET_SR)
-                result = analyze_samples(
-                    audio,
+                payload = _run_pipeline_and_store(
+                    filename="demo_6_registers.wav",
+                    raw_native_audio=audio[:, None],
+                    raw_native_sr=sr,
+                    raw_audio=audio,
                     sr=sr,
-                    params=cls_params,
-                    progress_cb=lambda frac, st: _update_job(job, 10.0 + 84.0 * frac, st),
+                    cls_params=cls_params,
+                    dn_cfg=DenoiseConfig(enabled=False),
+                    sep_cfg=SeparationConfig(enabled=False),
                     auto_calibrate=auto_calibrate,
+                    progress_cb=lambda frac, st: _update_job(job, 8.0 + 90.0 * frac, st),
                 )
-                _update_job(job, 96.0, "编码播放音频 (WAV)...")
-                wav_bytes = audio_to_wav_bytes(audio, sr=sr)
-                session_id = _store_session("demo_6_registers.wav", wav_bytes, result)
                 with lock:
                     job.progress = 100.0
                     job.stage = "完成"
                     job.status = "done"
-                    job.result = {
-                        "session_id": session_id,
-                        "filename": "demo_6_registers.wav",
-                        "audio_url": f"/api/sessions/{session_id}/audio",
-                        "analysis": result.to_dict(),
-                    }
+                    job.result = payload
             except Exception as exc:
                 with lock:
                     job.status = "error"
@@ -268,6 +508,9 @@ def create_app(debug: bool | None = None) -> FastAPI:
     async def start_analyze_job(
         file: Annotated[UploadFile, File()],
         params_json: Annotated[str | None, Form()] = None,
+        denoise_json: Annotated[str | None, Form()] = None,
+        separation_json: Annotated[str | None, Form()] = None,
+        separate: Annotated[bool | None, Form()] = None,
         auto_calibrate: Annotated[bool, Form()] = True,
     ) -> dict[str, object]:
         raw = await file.read()
@@ -282,40 +525,105 @@ def create_app(debug: bool | None = None) -> FastAPI:
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=f"Invalid params JSON: {exc}") from exc
 
+        dn_cfg = DenoiseConfig()
+        if denoise_json:
+            try:
+                dn_cfg = DenoiseConfigSchema.model_validate(json.loads(denoise_json)).to_dataclass()
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid denoise JSON: {exc}"
+                ) from exc
+
+        sep_cfg = _parse_separation_form(separation_json, separate)
+
         filename = file.filename or "recording.wav"
-        job = _create_job("解码并重采样音频...")
+        job = _create_job("解码并准备音频...")
 
         def _worker() -> None:
             try:
-                _update_job(job, 5.0, "解码并重采样音频...")
+                _update_job(job, 4.0, "解码原始音频...")
                 try:
-                    audio, sr = load_audio(raw, target_sr=TARGET_SR)
+                    native_audio, native_sr = load_audio_native(raw)
+                    audio, sr = to_mono_resampled(native_audio, sr=native_sr, target_sr=TARGET_SR)
                 except Exception as exc:
                     raise ValueError(
                         f"Could not decode audio file ({filename}). "
                         f"Supported formats: WAV, FLAC, OGG, MP3. Error: {exc}"
                     ) from exc
 
-                result = analyze_samples(
-                    audio,
+                payload = _run_pipeline_and_store(
+                    filename=filename,
+                    raw_native_audio=native_audio,
+                    raw_native_sr=native_sr,
+                    raw_audio=audio,
                     sr=sr,
-                    params=cls_params,
-                    progress_cb=lambda frac, st: _update_job(job, 12.0 + 82.0 * frac, st),
+                    cls_params=cls_params,
+                    dn_cfg=dn_cfg,
+                    sep_cfg=sep_cfg,
                     auto_calibrate=auto_calibrate,
+                    progress_cb=lambda frac, st: _update_job(job, 8.0 + 90.0 * frac, st),
                 )
-                _update_job(job, 96.0, "编码播放音频 (WAV)...")
-                wav_bytes = audio_to_wav_bytes(audio, sr=sr)
-                session_id = _store_session(filename, wav_bytes, result)
                 with lock:
                     job.progress = 100.0
                     job.stage = "完成"
                     job.status = "done"
-                    job.result = {
-                        "session_id": session_id,
-                        "filename": filename,
-                        "audio_url": f"/api/sessions/{session_id}/audio",
-                        "analysis": result.to_dict(),
-                    }
+                    job.result = payload
+            except Exception as exc:
+                with lock:
+                    job.status = "error"
+                    job.error = str(exc)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"job_id": job.job_id}
+
+    @app.post("/api/sessions/{session_id}/reprocess")
+    async def reprocess_session_job(
+        session_id: str,
+        req: ReprocessRequestSchema,
+    ) -> dict[str, object]:
+        entry = sessions.get(session_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Session not found or expired.")
+
+        job = _create_job("应用新的人声分离 / 降噪与门限参数...")
+        dn_cfg = req.denoise.to_dataclass()
+        if req.separation is not None:
+            sep_cfg = req.separation.to_dataclass()
+        elif entry.result.separation_config is not None:
+            sep_cfg = entry.result.separation_config
+        else:
+            sep_cfg = SeparationConfig(enabled=False)
+        cls_params = req.params.to_dataclass()
+        raw_native_audio = entry.raw_native_audio
+        raw_native_sr = entry.raw_native_sr
+        raw_audio = entry.raw_audio
+        sr = entry.sample_rate
+        filename = entry.filename
+        raw_wav = entry.raw_wav_bytes
+        sep_cache = entry.separated_cache
+
+        def _worker() -> None:
+            try:
+                payload = _run_pipeline_and_store(
+                    filename=filename,
+                    raw_native_audio=raw_native_audio,
+                    raw_native_sr=raw_native_sr,
+                    raw_audio=raw_audio,
+                    sr=sr,
+                    cls_params=cls_params,
+                    dn_cfg=dn_cfg,
+                    sep_cfg=sep_cfg,
+                    auto_calibrate=req.auto_calibrate,
+                    progress_cb=lambda frac, st: _update_job(job, 5.0 + 93.0 * frac, st),
+                    existing_session_id=session_id,
+                    existing_raw_wav=raw_wav,
+                    existing_sep_cache=sep_cache,
+                )
+                with lock:
+                    job.progress = 100.0
+                    job.stage = "完成"
+                    job.status = "done"
+                    job.result = payload
             except Exception as exc:
                 with lock:
                     job.status = "error"
@@ -410,11 +718,17 @@ def create_app(debug: bool | None = None) -> FastAPI:
         return report.to_dict(include_debug_prompt=debug_enabled)
 
     @app.get("/api/sessions/{session_id}/audio")
-    async def get_session_audio(session_id: str) -> Response:
+    async def get_session_audio(session_id: str, mode: str = "processed") -> Response:
         entry = sessions.get(session_id)
         if entry is None:
             raise HTTPException(status_code=404, detail="Session not found or expired.")
-        return Response(content=entry.wav_bytes, media_type="audio/wav")
+        if mode == "raw":
+            audio_bytes = entry.raw_wav_bytes
+        elif mode == "vocals":
+            audio_bytes = entry.vocal_wav_bytes
+        else:
+            audio_bytes = entry.wav_bytes
+        return Response(content=audio_bytes, media_type="audio/wav")
 
     return app
 

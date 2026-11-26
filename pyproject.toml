@@ -5,15 +5,27 @@ description = "Analyze vocal recordings to classify singing registers (chest, fa
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "audio-separator[gpu]>=0.40",
+    "audioread>=3.0",
     "fastapi>=0.115",
     "google-genai>=3.5.0",
+    "imageio-ffmpeg>=0.6",
     "numpy>=1.26",
     "python-dotenv>=1.0",
     "python-multipart>=0.0.18",
     "scipy>=1.13",
     "soundfile>=0.12",
+    "torch>=2.7",
     "uvicorn>=0.32",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
 
 [project.scripts]
 vocal-analyzer = "vocal_analyzer.cli:main"

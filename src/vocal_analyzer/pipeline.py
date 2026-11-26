@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from vocal_analyzer.audio import TARGET_SR, load_audio
+from vocal_analyzer.audio import TARGET_SR, load_audio, load_audio_native, to_mono_resampled
 from vocal_analyzer.calibration import VocalCalibration, estimate_vocal_calibration
 from vocal_analyzer.classifier import (
     ClassifierParams,
@@ -17,7 +17,9 @@ from vocal_analyzer.classifier import (
     classify_frames,
     summarize_distribution,
 )
+from vocal_analyzer.denoise import DenoiseConfig, DenoiseStats, preprocess_audio
 from vocal_analyzer.features import FeatureConfig, FrameFeatures, extract_features
+from vocal_analyzer.separation import SeparationConfig, SeparationStats, separate_vocals
 
 
 @dataclass(slots=True)
@@ -33,6 +35,11 @@ class AnalysisResult:
     distribution_pct: dict[str, float]
     params: ClassifierParams
     calibration: VocalCalibration | None = None
+    separation_config: SeparationConfig | None = None
+    separation_stats: SeparationStats | None = None
+    denoise_config: DenoiseConfig | None = None
+    denoise_stats: DenoiseStats | None = None
+    gate_envelope: list[float] | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -45,6 +52,19 @@ class AnalysisResult:
             "distribution_pct": self.distribution_pct,
             "params": self.params.to_dict(),
             "calibration": self.calibration.to_dict() if self.calibration is not None else None,
+            "separation_config": (
+                self.separation_config.to_dict() if self.separation_config is not None else None
+            ),
+            "separation_stats": (
+                self.separation_stats.to_dict() if self.separation_stats is not None else None
+            ),
+            "denoise_config": (
+                self.denoise_config.to_dict() if self.denoise_config is not None else None
+            ),
+            "denoise_stats": (
+                self.denoise_stats.to_dict() if self.denoise_stats is not None else None
+            ),
+            "gate_envelope": self.gate_envelope or [],
         }
 
 
@@ -65,20 +85,52 @@ def analyze_samples(
     feature_config: FeatureConfig | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
     auto_calibrate: bool = False,
+    denoise_config: DenoiseConfig | None = None,
+    separation_config: SeparationConfig | None = None,
 ) -> AnalysisResult:
-    """Run full DSP extraction and register classification on mono float samples."""
+    """Run optional vocal separation, denoise/gate, full DSP extraction, and classification."""
     feat_cfg = feature_config or FeatureConfig(sr=sr)
     cls_params = params or ClassifierParams(hop_ms=1000.0 * feat_cfg.hop_size / feat_cfg.sr)
     cls_params.hop_ms = 1000.0 * feat_cfg.hop_size / feat_cfg.sr
 
+    sep_cfg = (
+        separation_config if separation_config is not None else SeparationConfig(enabled=False)
+    )
+    sep_out = separate_vocals(
+        audio,
+        sr=sr,
+        config=sep_cfg,
+        progress_cb=(
+            (lambda frac, st: progress_cb(0.01 + 0.34 * frac, st))
+            if (sep_cfg.enabled and progress_cb is not None)
+            else None
+        ),
+    )
+    vocal_mono, _ = to_mono_resampled(sep_out.audio, sr=sr, target_sr=sr)
+    base_offset = 0.36 if sep_cfg.enabled else 0.0
+    rem_scale = 1.0 - base_offset
+
+    dn_cfg = denoise_config if denoise_config is not None else DenoiseConfig(enabled=False)
+    if dn_cfg.enabled and progress_cb is not None:
+        progress_cb(
+            base_offset + 0.03 * rem_scale,
+            "音频降噪与噪声门限滤波 (HPF / Denoise / Gate)...",
+        )
+    dn_out = preprocess_audio(vocal_mono, sr=sr, config=dn_cfg)
+    work_audio = dn_out.audio
+
     def _feat_cb(frac: float, stage: str) -> None:
         if progress_cb is not None:
-            progress_cb(0.05 + 0.77 * frac, stage)
+            progress_cb(base_offset + (0.08 + 0.74 * frac) * rem_scale, stage)
 
-    frames = extract_features(audio, feat_cfg, progress_cb=_feat_cb if progress_cb else None)
+    frames = extract_features(
+        work_audio,
+        feat_cfg,
+        progress_cb=_feat_cb if progress_cb else None,
+    )
 
     if progress_cb is not None:
-        progress_cb(0.84, "自动估算个人换声点 P1 / P2 与基准 F3...")
+        progress_cb(base_offset + 0.84 * rem_scale, "自动估算个人换声点 P1 / P2 与基准 F3...")
     calibration = estimate_vocal_calibration(frames, base_params=cls_params)
     if auto_calibrate and calibration.confidence > 0.0:
         cls_params = ClassifierParams(
@@ -99,19 +151,19 @@ def analyze_samples(
         )
 
     if progress_cb is not None:
-        progress_cb(0.89, "计算 6 声区分类与机能量表...")
+        progress_cb(base_offset + 0.89 * rem_scale, "计算 6 声区分类与机能量表...")
     predictions, segments = classify_frames(frames, cls_params)
     distribution = summarize_distribution(segments)
 
     if progress_cb is not None:
-        progress_cb(0.95, "生成波形包络与分段汇总...")
-    peaks = compute_waveform_peaks(audio)
+        progress_cb(base_offset + 0.95 * rem_scale, "生成波形包络与分段汇总...")
+    peaks = compute_waveform_peaks(work_audio)
 
     if progress_cb is not None:
         progress_cb(1.0, "预处理完成")
 
     return AnalysisResult(
-        duration_s=audio.size / float(sr),
+        duration_s=work_audio.size / float(sr),
         sample_rate=sr,
         waveform_peaks=peaks,
         frames=frames,
@@ -120,6 +172,11 @@ def analyze_samples(
         distribution_pct=distribution,
         params=cls_params,
         calibration=calibration,
+        separation_config=sep_cfg,
+        separation_stats=sep_out.stats,
+        denoise_config=dn_cfg,
+        denoise_stats=dn_out.stats,
+        gate_envelope=dn_out.gate_envelope,
     )
 
 
@@ -128,13 +185,57 @@ def analyze_audio(
     params: ClassifierParams | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
     auto_calibrate: bool = False,
+    denoise_config: DenoiseConfig | None = None,
+    separation_config: SeparationConfig | None = None,
 ) -> AnalysisResult:
-    """Load audio from path or bytes and run full vocal register analysis."""
+    """Load audio from path or bytes and run full vocal register analysis.
+
+    When vocal separation is enabled, separation runs on the native sample-rate
+    stereo mix for maximum quality, then downmixes/resamples the clean vocal stem
+    to ``TARGET_SR`` for denoising and DSP analysis.
+    """
+    sep_cfg = (
+        separation_config if separation_config is not None else SeparationConfig(enabled=False)
+    )
+
+    if sep_cfg.enabled:
+        if progress_cb is not None:
+            progress_cb(0.02, "解码原始音频（保留立体声用于 AI 人声分离）...")
+        native_audio, native_sr = load_audio_native(source)
+        sep_out = separate_vocals(
+            native_audio,
+            sr=native_sr,
+            config=sep_cfg,
+            progress_cb=(
+                (lambda frac, st: progress_cb(0.05 + 0.45 * frac, st))
+                if progress_cb is not None
+                else None
+            ),
+        )
+        audio, sr = to_mono_resampled(sep_out.audio, sr=native_sr, target_sr=TARGET_SR)
+
+        def _inner_cb(frac: float, stage: str) -> None:
+            if progress_cb is not None:
+                progress_cb(0.52 + 0.48 * frac, stage)
+
+        result = analyze_samples(
+            audio,
+            sr=sr,
+            params=params,
+            progress_cb=_inner_cb if progress_cb else None,
+            auto_calibrate=auto_calibrate,
+            denoise_config=denoise_config,
+            separation_config=SeparationConfig(enabled=False),
+        )
+        result.separation_config = sep_cfg
+        result.separation_stats = sep_out.stats
+        return result
+
     if progress_cb is not None:
         progress_cb(0.02, "解码并重采样音频...")
     audio, sr = load_audio(source, target_sr=TARGET_SR)
 
-    def _inner_cb(frac: float, stage: str) -> None:
+    def _inner_cb_direct(frac: float, stage: str) -> None:
         if progress_cb is not None:
             progress_cb(0.10 + 0.90 * frac, stage)
 
@@ -142,8 +243,10 @@ def analyze_audio(
         audio,
         sr=sr,
         params=params,
-        progress_cb=_inner_cb if progress_cb else None,
+        progress_cb=_inner_cb_direct if progress_cb else None,
         auto_calibrate=auto_calibrate,
+        denoise_config=denoise_config,
+        separation_config=sep_cfg,
     )
 
 
@@ -165,4 +268,9 @@ def reclassify_analysis(
         distribution_pct=distribution,
         params=params,
         calibration=result.calibration,
+        separation_config=result.separation_config,
+        separation_stats=result.separation_stats,
+        denoise_config=result.denoise_config,
+        denoise_stats=result.denoise_stats,
+        gate_envelope=result.gate_envelope,
     )

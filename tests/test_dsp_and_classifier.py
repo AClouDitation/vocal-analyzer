@@ -59,6 +59,26 @@ def test_yin_pitch_and_acoustic_feature_trends() -> None:
     assert cpp_thick > cpp_breathy
 
 
+def test_yin_avoids_octave_up_on_strong_twang_high_harmonic() -> None:
+    """Strong H4 twang (+18 dB over H1) must still lock onto true F0 (A#4), not A#5/D#5."""
+    sr = TARGET_SR
+    f0_true = 466.16  # A#4
+    t = np.arange(int(sr * 0.6), dtype=np.float64) / sr
+    # Match real twang spectrum: H1 weak, H4 (1865 Hz) +18 dB louder than H1
+    amps = {1: 1.0, 2: 1.2, 3: 1.8, 4: 8.0, 5: 1.4, 6: 0.9}
+    y = np.zeros_like(t)
+    for k, amp in amps.items():
+        y += amp * np.sin(2.0 * np.pi * k * f0_true * t + 0.3 * k)
+    y = (0.5 * y / (np.max(np.abs(y)) + 1e-12)).astype(np.float32)
+
+    feats = [f for f in extract_features(y) if f.voiced and f.f0_hz is not None]
+    assert len(feats) > 10
+    med_f0 = float(np.median([f.f0_hz for f in feats if f.f0_hz is not None]))
+    assert abs(med_f0 - f0_true) < 4.0, f"Expected ~{f0_true:.1f} Hz (A#4), got {med_f0:.1f} Hz"
+    # Ensure no frame jumped to A#5 (~932 Hz) or D#5 (~622 Hz)
+    assert all(f.f0_hz is not None and f.f0_hz < 520.0 for f in feats)
+
+
 def test_demo_vocal_detects_all_six_registers() -> None:
     audio, sr = generate_demo_vocal(sr=TARGET_SR)
     result = analyze_samples(audio, sr=sr)

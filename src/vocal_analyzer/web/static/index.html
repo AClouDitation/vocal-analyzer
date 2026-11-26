@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vocal Analyzer · 人声声区分析调试台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=14" />
 </head>
 <body>
   <header class="topbar">
@@ -17,7 +17,7 @@
     </div>
 
     <div class="toolbar">
-      <label class="btn btn-primary" for="fileInput">上传干声录音</label>
+      <label class="btn btn-primary" for="fileInput">上传音频（自动分离人声）</label>
       <input id="fileInput" type="file" accept=".wav,.flac,.ogg,.mp3,audio/*" hidden />
       <button id="recordBtn" class="btn btn-record" type="button">● 麦克风录音</button>
       <button id="demoBtn" class="btn btn-secondary" type="button">加载 6 声区测试音</button>
@@ -43,6 +43,11 @@
       <div class="card transport-card">
         <div class="transport-controls">
           <button id="playBtn" class="btn btn-play" type="button" disabled>▶ 播放</button>
+          <div class="ab-toggle" id="abToggle" title="切换试听：最终处理 / AI分离人声 / 原曲">
+            <button id="abProcBtn" class="ab-btn active" type="button" disabled>最终处理</button>
+            <button id="abVocalsBtn" class="ab-btn" type="button" disabled>分离人声</button>
+            <button id="abRawBtn" class="ab-btn" type="button" disabled>原曲</button>
+          </div>
           <div class="time-display">
             <span id="currentTime">0.00s</span>
             <span class="muted">/</span>
@@ -85,6 +90,7 @@
             <button class="tab active" data-mode="axes" type="button">闭合 / 气声 / 边缘化</button>
             <button class="tab" data-mode="edge" type="button">边缘化量表 (L1–L5)</button>
             <button class="tab" data-mode="phys" type="button">喉位 / 咽音 / 张力</button>
+            <button class="tab" data-mode="gate" type="button">降噪门限 (Gate A/H/R)</button>
             <button class="tab" data-mode="tilt" type="button">频谱倾斜 (H1-H2 / A3 / Slope)</button>
             <button class="tab" data-mode="noise" type="button">周期与噪声 (HNR / CPP)</button>
           </div>
@@ -339,6 +345,95 @@
         </div>
       </div>
 
+      <!-- AI Vocal Separation -->
+      <div class="card separation-card">
+        <div class="card-header">
+          <h2>AI 人声分离 (Vocal Separation)</h2>
+          <span id="sepDeviceBadge" class="sep-device-badge">检测设备...</span>
+        </div>
+
+        <label class="checkbox-label">
+          <input id="sepEnabledToggle" type="checkbox" checked />
+          <span>分析前自动分离纯人声（去除钢琴/伴奏）</span>
+        </label>
+
+        <div class="sep-model-field">
+          <label for="sepModelSelect">分离模型</label>
+          <select id="sepModelSelect">
+            <option value="bs_roformer_1297">BS-RoFormer 1297 (旗舰人声分离 · 默认)</option>
+          </select>
+          <div id="sepModelDesc" class="sep-model-desc">
+            SDR 12.97 旗舰模型，人声/伴奏分离最干净，适合带钢琴或完整编曲的歌曲。
+          </div>
+        </div>
+
+        <div id="sepStatsBox" class="sep-stats">上传音频后将自动先分离出纯人声轨，再进行降噪与声区分析。</div>
+
+        <button id="applySepBtn" class="btn btn-primary full-width-btn" type="button" disabled>
+          🎙 应用人声分离设置并重新分析
+        </button>
+      </div>
+
+      <!-- Denoise & Noise Gate (Attack / Hold / Release) -->
+      <div class="card denoise-card">
+        <div class="card-header">
+          <h2>降噪与噪声门限 (Gate A/H/R)</h2>
+          <button id="resetDenoiseBtn" class="btn-link" type="button">重置</button>
+        </div>
+
+        <div class="denoise-toggles">
+          <label class="checkbox-label">
+            <input id="dnEnabledToggle" type="checkbox" checked />
+            <span>启用预处理降噪</span>
+          </label>
+          <label class="checkbox-label">
+            <input id="dnGateToggle" type="checkbox" checked />
+            <span>启用门限 Gate</span>
+          </label>
+        </div>
+
+        <div id="denoiseStatsBox" class="denoise-stats">上传或录音后自动执行 HPF + 频谱降噪 + A/H/R 门限。</div>
+
+        <div class="slider-list">
+          <div class="slider-item">
+            <div class="slider-top"><label for="dnHpfSlider">高通滤波 HPF (Hz)</label><span id="dnHpfVal">75 Hz</span></div>
+            <input id="dnHpfSlider" type="range" min="0" max="180" step="5" value="75" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="dnStrengthSlider">频谱降噪强度</label><span id="dnStrengthVal">45%</span></div>
+            <input id="dnStrengthSlider" type="range" min="0" max="1" step="0.05" value="0.45" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="dnThreshSlider">门限阈值 Threshold (dBFS)</label><span id="dnThreshVal">-40.0 dB</span></div>
+            <input id="dnThreshSlider" type="range" min="-65" max="-15" step="1" value="-40" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="dnHystSlider">迟滞宽度 Hysteresis (dB)</label><span id="dnHystVal">4.0 dB</span></div>
+            <input id="dnHystSlider" type="range" min="0" max="12" step="0.5" value="4" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="dnAttackSlider">启动过滤 Attack (ms)</label><span id="dnAttackVal">8 ms</span></div>
+            <input id="dnAttackSlider" type="range" min="1" max="80" step="1" value="8" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="dnHoldSlider">保持时间 Hold (ms)</label><span id="dnHoldVal">60 ms</span></div>
+            <input id="dnHoldSlider" type="range" min="0" max="250" step="5" value="60" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="dnReleaseSlider">释放过滤 Release (ms)</label><span id="dnReleaseVal">120 ms</span></div>
+            <input id="dnReleaseSlider" type="range" min="15" max="500" step="5" value="120" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-top"><label for="dnRangeSlider">门限衰减深度 Range (dB)</label><span id="dnRangeVal">-45 dB</span></div>
+            <input id="dnRangeSlider" type="range" min="-75" max="0" step="1" value="-45" />
+          </div>
+        </div>
+
+        <button id="applyDenoiseBtn" class="btn btn-primary full-width-btn" type="button" disabled>
+          🎛 应用降噪 / 门限并重新分析
+        </button>
+      </div>
+
       <!-- Real-Time Debug Parameter Controls -->
       <div class="card controls-card">
         <div class="card-header">
@@ -415,6 +510,6 @@
   </main>
 
   <audio id="audioPlayer" preload="auto"></audio>
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=13"></script>
 </body>
 </html>

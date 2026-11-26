@@ -13,17 +13,28 @@ from scipy import signal
 TARGET_SR = 22050
 
 
-def load_audio(
+def load_audio_native(
     source: Path | str | bytes,
-    target_sr: int = TARGET_SR,
 ) -> tuple[np.ndarray, int]:
-    """Load an audio file or raw audio bytes into mono float32 at ``target_sr``."""
+    """Load an audio file or raw bytes at native sample rate, preserving channels (N, C)."""
     if isinstance(source, bytes):
         data, sr = sf.read(io.BytesIO(source), dtype="float32", always_2d=True)
     else:
         data, sr = sf.read(Path(source), dtype="float32", always_2d=True)
 
-    mono = np.mean(data, axis=1, dtype=np.float32)
+    if data.size == 0:
+        raise ValueError("Audio file contains no samples.")
+    return data.astype(np.float32, copy=False), int(sr)
+
+
+def to_mono_resampled(
+    data: np.ndarray,
+    sr: int,
+    target_sr: int = TARGET_SR,
+) -> tuple[np.ndarray, int]:
+    """Downmix (N,) or (N, C) float audio to DC-removed mono float32 at ``target_sr``."""
+    arr = np.asarray(data, dtype=np.float32)
+    mono = np.mean(arr, axis=1, dtype=np.float32) if arr.ndim == 2 else arr.astype(np.float32)
     if mono.size == 0:
         raise ValueError("Audio file contains no samples.")
 
@@ -36,6 +47,15 @@ def load_audio(
         mono = signal.resample_poly(mono, up, down).astype(np.float32)
 
     return mono, target_sr
+
+
+def load_audio(
+    source: Path | str | bytes,
+    target_sr: int = TARGET_SR,
+) -> tuple[np.ndarray, int]:
+    """Load an audio file or raw audio bytes into mono float32 at ``target_sr``."""
+    data, sr = load_audio_native(source)
+    return to_mono_resampled(data, sr=sr, target_sr=target_sr)
 
 
 def audio_to_wav_bytes(audio: np.ndarray, sr: int = TARGET_SR) -> bytes:

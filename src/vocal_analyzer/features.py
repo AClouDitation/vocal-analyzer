@@ -149,6 +149,26 @@ def _yin_pitch(
 
     tau = tau_min + tau_rel
     aper = float(np.clip(cmnd[tau], 0.0, 1.0))
+
+    # Guard against harmonic / octave-up lock: strong high-harmonic resonance
+    # (e.g., twang H2-H5 dominating H1 by +15-20 dB) can create a shallow CMND
+    # dip below `threshold` at a sub-period lag (T0/2, T0/3, 3*T0/4), while the
+    # true fundamental period T0 has a dramatically deeper CMND minimum.
+    # When a much deeper minimum exists at a larger lag, pick the *first* local
+    # minimum near that depth so we lock onto T0 without dropping to 2*T0.
+    upper_tau = min(tau_max, w - 2)
+    if tau + 2 <= upper_tau:
+        tail = cmnd[tau + 2 : upper_tau + 1]
+        tail_min = float(np.min(tail))
+        if tail_min < aper * 0.45 and (aper - tail_min) > 0.025:
+            target_thresh = min(aper * 0.5, max(tail_min * 1.5, tail_min + 0.02))
+            for cand_tau in range(tau + 2, upper_tau + 1):
+                val = float(cmnd[cand_tau])
+                if val <= target_thresh and val <= cmnd[cand_tau - 1] and val <= cmnd[cand_tau + 1]:
+                    tau = cand_tau
+                    aper = float(np.clip(val, 0.0, 1.0))
+                    break
+
     if aper > max_aperiodicity:
         return None, aper
 

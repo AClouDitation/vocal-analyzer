@@ -13,6 +13,10 @@
     regMap: {},
     sessionId: null,
     filename: null,
+    audioUrlProcessed: null,
+    audioUrlVocals: null,
+    audioUrlRaw: null,
+    audioMode: "processed",
     analysis: null,
     lastReportMarkdown: "",
     lastDiagContext: null,
@@ -42,6 +46,9 @@
   const demoBtn = document.getElementById("demoBtn");
   const exportBtn = document.getElementById("exportBtn");
   const playBtn = document.getElementById("playBtn");
+  const abProcBtn = document.getElementById("abProcBtn");
+  const abVocalsBtn = document.getElementById("abVocalsBtn");
+  const abRawBtn = document.getElementById("abRawBtn");
   const statusBar = document.getElementById("statusBar");
   const progressBarWrap = document.getElementById("progressBarWrap");
   const progressStageEl = document.getElementById("progressStage");
@@ -177,6 +184,121 @@
     min_segment_ms: document.getElementById("minSegSlider"),
   };
 
+  const sepEnabledToggle = document.getElementById("sepEnabledToggle");
+  const sepModelSelect = document.getElementById("sepModelSelect");
+  const sepModelDesc = document.getElementById("sepModelDesc");
+  const sepDeviceBadge = document.getElementById("sepDeviceBadge");
+  const sepStatsBox = document.getElementById("sepStatsBox");
+  const applySepBtn = document.getElementById("applySepBtn");
+
+  const dnEnabledToggle = document.getElementById("dnEnabledToggle");
+  const dnGateToggle = document.getElementById("dnGateToggle");
+  const denoiseStatsBox = document.getElementById("denoiseStatsBox");
+  const applyDenoiseBtn = document.getElementById("applyDenoiseBtn");
+  const resetDenoiseBtn = document.getElementById("resetDenoiseBtn");
+  const dnSliders = {
+    highpass_hz: document.getElementById("dnHpfSlider"),
+    denoise_strength: document.getElementById("dnStrengthSlider"),
+    gate_threshold_db: document.getElementById("dnThreshSlider"),
+    gate_hysteresis_db: document.getElementById("dnHystSlider"),
+    gate_attack_ms: document.getElementById("dnAttackSlider"),
+    gate_hold_ms: document.getElementById("dnHoldSlider"),
+    gate_release_ms: document.getElementById("dnReleaseSlider"),
+    gate_range_db: document.getElementById("dnRangeSlider"),
+  };
+
+  function getCurrentSeparationConfig() {
+    return {
+      enabled: sepEnabledToggle.checked,
+      model: sepModelSelect.value || "bs_roformer_1297",
+      use_autocast: true,
+    };
+  }
+
+  function updateSeparationModelDesc() {
+    const models = state.meta?.separation?.models || [];
+    const found = models.find((m) => m.id === sepModelSelect.value);
+    if (found) {
+      const cacheTag = found.cached ? "✓ 已缓存本地" : "⬇ 首次使用将自动下载";
+      sepModelDesc.textContent = `${found.description}（${found.arch} · ${cacheTag}）`;
+    }
+  }
+
+  function applySeparationConfigToUi(cfg) {
+    if (!cfg) return;
+    if (cfg.enabled !== undefined) sepEnabledToggle.checked = Boolean(cfg.enabled);
+    if (cfg.model && Array.from(sepModelSelect.options).some((o) => o.value === cfg.model)) {
+      sepModelSelect.value = cfg.model;
+    }
+    updateSeparationModelDesc();
+  }
+
+  function renderSeparationStats(stats) {
+    if (!stats) {
+      sepStatsBox.textContent = "上传音频后将自动先分离出纯人声轨，再进行降噪与声区分析。";
+      return;
+    }
+    if (!stats.enabled) {
+      sepStatsBox.textContent = `人声分离已关闭（直接分析原音频 · 声道 ${stats.input_channels}ch @ ${stats.sample_rate} Hz）`;
+      return;
+    }
+    sepStatsBox.textContent =
+      `✓ ${stats.model_label} · ${stats.device} · 耗时 ${stats.elapsed_s}s · ` +
+      `已剥离 ${stats.removed_energy_pct}% 伴奏/非人声能量（人声均方根 ${stats.vocal_rms_db} dBFS）`;
+  }
+
+  function getCurrentDenoiseConfig() {
+    return {
+      enabled: dnEnabledToggle.checked,
+      highpass_hz: parseFloat(dnSliders.highpass_hz.value),
+      denoise_strength: parseFloat(dnSliders.denoise_strength.value),
+      spectral_floor_db: -22.0,
+      gate_enabled: dnGateToggle.checked,
+      gate_threshold_db: parseFloat(dnSliders.gate_threshold_db.value),
+      gate_hysteresis_db: parseFloat(dnSliders.gate_hysteresis_db.value),
+      gate_attack_ms: parseFloat(dnSliders.gate_attack_ms.value),
+      gate_hold_ms: parseFloat(dnSliders.gate_hold_ms.value),
+      gate_release_ms: parseFloat(dnSliders.gate_release_ms.value),
+      gate_range_db: parseFloat(dnSliders.gate_range_db.value),
+    };
+  }
+
+  function updateDenoiseLabels() {
+    const hpf = parseFloat(dnSliders.highpass_hz.value);
+    document.getElementById("dnHpfVal").textContent = hpf > 0 ? `${hpf} Hz` : "关闭";
+    document.getElementById("dnStrengthVal").textContent = `${Math.round(parseFloat(dnSliders.denoise_strength.value) * 100)}%`;
+    document.getElementById("dnThreshVal").textContent = `${parseFloat(dnSliders.gate_threshold_db.value).toFixed(1)} dB`;
+    document.getElementById("dnHystVal").textContent = `${parseFloat(dnSliders.gate_hysteresis_db.value).toFixed(1)} dB`;
+    document.getElementById("dnAttackVal").textContent = `${dnSliders.gate_attack_ms.value} ms`;
+    document.getElementById("dnHoldVal").textContent = `${dnSliders.gate_hold_ms.value} ms`;
+    document.getElementById("dnReleaseVal").textContent = `${dnSliders.gate_release_ms.value} ms`;
+    document.getElementById("dnRangeVal").textContent = `${dnSliders.gate_range_db.value} dB`;
+  }
+
+  function applyDenoiseConfigToUi(cfg) {
+    if (!cfg) return;
+    if (cfg.enabled !== undefined) dnEnabledToggle.checked = Boolean(cfg.enabled);
+    if (cfg.gate_enabled !== undefined) dnGateToggle.checked = Boolean(cfg.gate_enabled);
+    Object.entries(dnSliders).forEach(([key, input]) => {
+      if (cfg[key] !== undefined) input.value = String(cfg[key]);
+    });
+    updateDenoiseLabels();
+  }
+
+  function renderDenoiseStats(stats) {
+    if (!stats) {
+      denoiseStatsBox.textContent = "上传或录音后自动执行 HPF + 频谱降噪 + A/H/R 门限。";
+      return;
+    }
+    if (!stats.enabled) {
+      denoiseStatsBox.textContent = `预处理降噪已关闭（当前底噪 ${stats.noise_floor_before_db} dBFS，峰值 ${stats.peak_before_db} dBFS）`;
+      return;
+    }
+    denoiseStatsBox.textContent =
+      `底噪 ${stats.noise_floor_before_db} → ${stats.noise_floor_after_db} dBFS` +
+      `（降噪 -${stats.noise_reduction_db} dB）· 门限关闭占比 ${stats.gate_closed_pct}%`;
+  }
+
   function setStatus(msg, isError = false) {
     if (!msg) {
       statusBar.classList.add("hidden");
@@ -191,6 +313,8 @@
     fileInput.disabled = busy;
     demoBtn.disabled = busy;
     recordBtn.disabled = busy && !state.recording;
+    applyDenoiseBtn.disabled = busy || !state.sessionId;
+    applySepBtn.disabled = busy || !state.sessionId;
   }
 
   function showProgress(pct, stage, startMs) {
@@ -306,6 +430,29 @@
     });
 
     applyParamsToSliders(state.meta.default_params);
+    if (state.meta.separation) {
+      const sepMeta = state.meta.separation;
+      sepModelSelect.innerHTML = "";
+      (sepMeta.models || []).forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.cached ? `${m.label} [已缓存]` : m.label;
+        sepModelSelect.appendChild(opt);
+      });
+      sepDeviceBadge.textContent = sepMeta.device || "CPU";
+      sepDeviceBadge.classList.toggle("gpu", Boolean(sepMeta.cuda_available));
+      if (!sepMeta.available) {
+        sepEnabledToggle.checked = false;
+        sepEnabledToggle.disabled = true;
+        sepStatsBox.textContent = "未检测到 audio-separator 依赖，已禁用 AI 人声分离。";
+      } else if (state.meta.default_separation) {
+        applySeparationConfigToUi(state.meta.default_separation);
+      }
+      updateSeparationModelDesc();
+    }
+    if (state.meta.default_denoise) {
+      applyDenoiseConfigToUi(state.meta.default_denoise);
+    }
 
     state.debugEnabled = Boolean(state.meta.debug);
     debugModeBadge.classList.toggle("hidden", !state.debugEnabled);
@@ -334,6 +481,9 @@
   function applySessionPayload(payload) {
     state.sessionId = payload.session_id;
     state.filename = payload.filename;
+    state.audioUrlProcessed = payload.audio_url;
+    state.audioUrlVocals = payload.vocals_audio_url || payload.audio_url;
+    state.audioUrlRaw = payload.raw_audio_url || payload.audio_url;
     state.analysis = payload.analysis;
     state.cursorTime = 0;
     state.hoverTime = null;
@@ -343,6 +493,11 @@
     totalTimeEl.textContent = `${payload.analysis.duration_s.toFixed(2)}s`;
     currentTimeEl.textContent = "0.00s";
     playBtn.disabled = false;
+    abProcBtn.disabled = false;
+    abVocalsBtn.disabled = false;
+    abRawBtn.disabled = false;
+    applyDenoiseBtn.disabled = false;
+    applySepBtn.disabled = false;
     exportBtn.disabled = false;
     diagRunBtn.disabled = false;
     diagCtxBtn.disabled = false;
@@ -369,11 +524,25 @@
         document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
       }
     }
+    if (payload.analysis.separation_config) {
+      applySeparationConfigToUi(payload.analysis.separation_config);
+    }
+    renderSeparationStats(payload.analysis.separation_stats);
+    if (payload.analysis.denoise_config) {
+      applyDenoiseConfigToUi(payload.analysis.denoise_config);
+    }
+    renderDenoiseStats(payload.analysis.denoise_stats);
     renderCalibrationSummary(payload.analysis.calibration);
 
-    if (audioEl.getAttribute("data-url") !== payload.audio_url) {
-      audioEl.src = payload.audio_url;
-      audioEl.setAttribute("data-url", payload.audio_url);
+    const targetAudioUrl =
+      state.audioMode === "raw"
+        ? state.audioUrlRaw
+        : state.audioMode === "vocals"
+          ? state.audioUrlVocals
+          : state.audioUrlProcessed;
+    if (audioEl.getAttribute("data-url") !== targetAudioUrl) {
+      audioEl.src = targetAudioUrl;
+      audioEl.setAttribute("data-url", targetAudioUrl);
       audioEl.load();
     }
 
@@ -476,6 +645,8 @@
     const form = new FormData();
     form.append("file", fileOrBlob, filename);
     form.append("params_json", JSON.stringify(getCurrentParams()));
+    form.append("separation_json", JSON.stringify(getCurrentSeparationConfig()));
+    form.append("denoise_json", JSON.stringify(getCurrentDenoiseConfig()));
     form.append("auto_calibrate", autoCalToggle.checked ? "true" : "false");
 
     try {
@@ -1031,6 +1202,50 @@
       drawSeries((i) => (preds[i].larynx_height !== null ? (preds[i].larynx_height + 1) / 2 : null), 0, 1, "#38bdf8");
       drawSeries((i) => preds[i].twang_degree, 0, 1, "#f59e0b");
       drawSeries((i) => preds[i].tension_degree, 0, 1, "#ef4444");
+    } else if (state.featureMode === "gate") {
+      // Draw RMS dBFS (-70..0 dB), threshold & close threshold dashed lines, and Gate Gain (0..100%)
+      const dnCfg = state.analysis.denoise_config || getCurrentDenoiseConfig();
+      const threshDb = dnCfg.gate_threshold_db ?? -40;
+      const closeDb = threshDb - (dnCfg.gate_hysteresis_db ?? 4);
+      const yDb = (db) => padT + (1 - (Math.max(-70, Math.min(0, db)) + 70) / 70) * plotH;
+
+      [
+        { db: threshDb, label: `Open ${threshDb} dB`, color: "#f59e0b" },
+        { db: closeDb, label: `Close ${closeDb} dB`, color: "#f97316" },
+      ].forEach((ln) => {
+        const y = yDb(ln.db);
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = `${ln.color}bb`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(w - padR, y);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = ln.color;
+        ctx.font = "600 10px sans-serif";
+        ctx.textAlign = "right";
+        ctx.fillText(ln.label, w - padR - 4, y - 3);
+      });
+
+      drawYLabels("-70dB", "-35dB", "0dB / 100%");
+      drawSeries((i) => frames[i].rms_db, -70, 0, "#38bdf8");
+
+      // Gate Gain envelope curve (0..1 -> full plot height)
+      const gateEnv = state.analysis.gate_envelope || [];
+      if (gateEnv.length > 1) {
+        ctx.strokeStyle = "#10b981";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let i = 0; i < gateEnv.length; i++) {
+          const x = padL + (i / (gateEnv.length - 1)) * plotW;
+          const y = padT + (1 - Math.max(0, Math.min(1, gateEnv[i]))) * plotH;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
     } else if (state.featureMode === "tilt") {
       drawYLabels("-10", "15", "40 dB");
       drawSeries((i) => frames[i].h1_h2_db, -10, 40, "#f97316");
@@ -1332,6 +1547,11 @@
       { color: "#f59e0b", label: "咽音 Twang" },
       { color: "#ef4444", label: "声带张力" },
     ],
+    gate: [
+      { color: "#10b981", label: "门限增益包络 (Gate A/H/R)" },
+      { color: "#38bdf8", label: "信号电平 RMS (dBFS)" },
+      { color: "#f59e0b", label: "开/关门限阈值" },
+    ],
     tilt: [
       { color: "#f97316", label: "H1–H2 (dB)" },
       { color: "#38bdf8", label: "H1–A3 (dB)" },
@@ -1380,6 +1600,92 @@
     });
   });
 
+  // Vocal Separation, Denoise & Gate sliders, 3-way A/B/C switch, and Reprocess trigger
+  function switchAudioMode(mode) {
+    if (!state.sessionId || state.audioMode === mode) return;
+    state.audioMode = mode;
+    abProcBtn.classList.toggle("active", mode === "processed");
+    abVocalsBtn.classList.toggle("active", mode === "vocals");
+    abRawBtn.classList.toggle("active", mode === "raw");
+
+    const wasPlaying = !audioEl.paused;
+    const savedTime = audioEl.currentTime || state.cursorTime || 0;
+    const nextUrl =
+      mode === "raw"
+        ? state.audioUrlRaw
+        : mode === "vocals"
+          ? state.audioUrlVocals
+          : state.audioUrlProcessed;
+    if (!nextUrl) return;
+    audioEl.src = nextUrl;
+    audioEl.setAttribute("data-url", nextUrl);
+    audioEl.load();
+    audioEl.addEventListener(
+      "loadedmetadata",
+      () => {
+        audioEl.currentTime = Math.min(savedTime, audioEl.duration || savedTime);
+        if (wasPlaying) audioEl.play().catch(() => {});
+      },
+      { once: true }
+    );
+  }
+
+  abProcBtn.addEventListener("click", () => switchAudioMode("processed"));
+  abVocalsBtn.addEventListener("click", () => switchAudioMode("vocals"));
+  abRawBtn.addEventListener("click", () => switchAudioMode("raw"));
+
+  sepModelSelect.addEventListener("change", updateSeparationModelDesc);
+
+  Object.values(dnSliders).forEach((el) => el.addEventListener("input", updateDenoiseLabels));
+  dnEnabledToggle.addEventListener("change", updateDenoiseLabels);
+  dnGateToggle.addEventListener("change", updateDenoiseLabels);
+
+  resetDenoiseBtn.addEventListener("click", () => {
+    if (state.meta?.default_denoise) {
+      applyDenoiseConfigToUi(state.meta.default_denoise);
+    }
+  });
+
+  async function runReprocess(stageText, doneText) {
+    if (!state.sessionId) return;
+    const startMs = performance.now();
+    setStatus("");
+    setBusy(true);
+    showProgress(3, stageText, startMs);
+    try {
+      const res = await fetch(`/api/sessions/${state.sessionId}/reprocess`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          separation: getCurrentSeparationConfig(),
+          denoise: getCurrentDenoiseConfig(),
+          params: getCurrentParams(),
+          auto_calibrate: autoCalToggle.checked,
+        }),
+      });
+      const startData = await res.json();
+      if (!res.ok) throw new Error(startData.detail || "重新处理失败");
+      const payload = await pollJobUntilDone(startData.job_id, startMs, 5);
+      showProgress(100, "更新图表与音频...", startMs);
+      applySessionPayload(payload);
+      const sec = ((performance.now() - startMs) / 1000).toFixed(1);
+      setStatus(`${doneText}（耗时 ${sec}s），可点击播放栏「最终处理 / 分离人声 / 原曲」对比听感。`);
+    } catch (err) {
+      setStatus(`重新处理出错: ${err.message}`, true);
+    } finally {
+      setBusy(false);
+      hideProgress();
+    }
+  }
+
+  applySepBtn.addEventListener("click", () =>
+    runReprocess("正在执行 AI 人声分离并重新分析...", "AI 人声分离与声区分析已完成")
+  );
+
+  applyDenoiseBtn.addEventListener("click", () =>
+    runReprocess("应用新的降噪与 A/H/R 门限参数...", "降噪/门限已重新应用")
+  );
+
   // Sliders
   Object.values(sliders).forEach((el) => {
     el.addEventListener("input", scheduleReclassify);
@@ -1398,10 +1704,6 @@
   document.getElementById("resetParamsBtn").addEventListener("click", () => {
     if (!state.meta) return;
     applyParamsToSliders(state.meta.default_params);
-
-    state.debugEnabled = Boolean(state.meta.debug);
-    debugModeBadge.classList.toggle("hidden", !state.debugEnabled);
-    diagPromptDebugDetails.classList.toggle("hidden", !state.debugEnabled);
     document.querySelectorAll(".preset-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.preset === "male");
     });
