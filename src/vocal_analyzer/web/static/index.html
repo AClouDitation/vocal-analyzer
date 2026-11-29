@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en-US">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vocal Analyzer · 人声声区分析调试台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <title>Vocal Analyzer · Singing Register Debug Workbench</title>
+  <link rel="stylesheet" href="/static/styles.css?v=17" />
 </head>
 <body>
   <header class="topbar">
@@ -12,23 +12,27 @@
       <div class="brand-dot"></div>
       <div>
         <h1>Vocal Analyzer <span id="debugModeBadge" class="debug-badge hidden">DEBUG</span></h1>
-        <p class="subtitle">人声声区分析调试台 · Chest / Mix / Head / Falsetto (VST DSP Prototype)</p>
+        <p class="subtitle" data-i18n="app.subtitle">Singing Register Debug Workbench · Chest / Mix / Head / Falsetto (VST DSP Prototype)</p>
       </div>
     </div>
 
     <div class="toolbar">
-      <label class="btn btn-primary" for="fileInput">上传音频（自动分离人声）</label>
+      <label class="btn btn-primary" for="fileInput" data-i18n="toolbar.upload">Upload Audio (Auto Vocal Sep)</label>
       <input id="fileInput" type="file" accept=".wav,.flac,.ogg,.mp3,audio/*" hidden />
-      <button id="recordBtn" class="btn btn-record" type="button">● 麦克风录音</button>
-      <button id="demoBtn" class="btn btn-secondary" type="button">加载 6 声区测试音</button>
-      <button id="exportBtn" class="btn btn-ghost" type="button" disabled>导出 JSON</button>
+      <button id="recordBtn" class="btn btn-record" type="button" data-i18n="toolbar.record">● Record Mic</button>
+      <button id="demoBtn" class="btn btn-secondary" type="button" data-i18n="toolbar.demo">Load 6-Register Demo</button>
+      <button id="exportBtn" class="btn btn-ghost" type="button" disabled data-i18n="toolbar.exportJson">Export JSON</button>
+      <div class="lang-switch" id="langSwitch" role="group" aria-label="Language">
+        <button class="lang-btn active" data-lang="en-US" type="button">EN</button>
+        <button class="lang-btn" data-lang="zh-CN" type="button">中文</button>
+      </div>
     </div>
   </header>
 
   <div id="statusBar" class="status-bar hidden"></div>
   <div id="progressBarWrap" class="progress-bar-wrap hidden">
     <div class="progress-header">
-      <span id="progressStage">正在预处理音频...</span>
+      <span id="progressStage" data-i18n="progress.preparing">Preprocessing audio...</span>
       <span id="progressMeta" class="progress-meta">0% · 0.0s</span>
     </div>
     <div class="progress-track">
@@ -42,31 +46,31 @@
       <!-- Transport & Live Readout -->
       <div class="card transport-card">
         <div class="transport-controls">
-          <button id="playBtn" class="btn btn-play" type="button" disabled>▶ 播放</button>
-          <div class="ab-toggle" id="abToggle" title="切换试听：最终处理 / AI分离人声 / 原曲">
-            <button id="abProcBtn" class="ab-btn active" type="button" disabled>最终处理</button>
-            <button id="abVocalsBtn" class="ab-btn" type="button" disabled>分离人声</button>
-            <button id="abRawBtn" class="ab-btn" type="button" disabled>原曲</button>
+          <button id="playBtn" class="btn btn-play" type="button" disabled data-i18n="transport.play">▶ Play</button>
+          <div class="ab-toggle" id="abToggle" data-i18n-title="transport.abTitle" title="Switch audition: Final Processed / AI Vocals / Original Mix">
+            <button id="abProcBtn" class="ab-btn active" type="button" disabled data-i18n="transport.modeProcessed">Processed</button>
+            <button id="abVocalsBtn" class="ab-btn" type="button" disabled data-i18n="transport.modeVocals">Vocals</button>
+            <button id="abRawBtn" class="ab-btn" type="button" disabled data-i18n="transport.modeRaw">Original</button>
           </div>
           <div class="time-display">
             <span id="currentTime">0.00s</span>
             <span class="muted">/</span>
             <span id="totalTime">0.00s</span>
           </div>
-          <span id="fileNameLabel" class="filename-chip">未加载音频</span>
+          <span id="fileNameLabel" class="filename-chip" data-i18n="transport.noFile">No audio loaded</span>
         </div>
 
         <div class="live-readout">
           <div class="readout-box">
-            <span class="label">当前声区</span>
+            <span class="label" data-i18n="transport.liveRegister">Register</span>
             <div id="liveRegisterBadge" class="register-badge muted-badge">—</div>
           </div>
           <div class="readout-box">
-            <span class="label">实时音高</span>
+            <span class="label" data-i18n="transport.livePitch">Live Pitch</span>
             <div id="livePitch" class="metric-big">—</div>
           </div>
           <div class="readout-box">
-            <span class="label">边缘化程度</span>
+            <span class="label" data-i18n="transport.liveEdge">Fold Edge Scale</span>
             <div id="liveEdgeBadge" class="register-badge muted-badge">—</div>
           </div>
           <div class="prob-bars" id="liveProbBars"></div>
@@ -77,7 +81,7 @@
       <div class="card timeline-card" id="dropZone">
         <div class="card-header">
           <div>
-            <h2>音高与声区时间轴 <span class="hint">（点击或拖动可定位播放，空格键播放/暂停）</span></h2>
+            <h2><span data-i18n="timeline.title">Pitch &amp; Vocal Register Timeline</span> <span class="hint" data-i18n="timeline.hint">(Click or drag to scrub, Space to play/pause)</span></h2>
           </div>
           <div class="legend" id="registerLegend"></div>
         </div>
@@ -87,12 +91,12 @@
 
         <div class="card-header sub-header">
           <div class="tab-group" id="featureTabs">
-            <button class="tab active" data-mode="axes" type="button">闭合 / 气声 / 边缘化</button>
-            <button class="tab" data-mode="edge" type="button">边缘化量表 (L1–L5)</button>
-            <button class="tab" data-mode="phys" type="button">喉位 / 咽音 / 张力</button>
-            <button class="tab" data-mode="gate" type="button">降噪门限 (Gate A/H/R)</button>
-            <button class="tab" data-mode="tilt" type="button">频谱倾斜 (H1-H2 / A3 / Slope)</button>
-            <button class="tab" data-mode="noise" type="button">周期与噪声 (HNR / CPP)</button>
+            <button class="tab active" data-mode="axes" type="button" data-i18n="timeline.tabAxes">Weight / Breath / Edge</button>
+            <button class="tab" data-mode="edge" type="button" data-i18n="timeline.tabEdge">Edge Scale (L1–L5)</button>
+            <button class="tab" data-mode="phys" type="button" data-i18n="timeline.tabPhys">Larynx / Twang / Tension</button>
+            <button class="tab" data-mode="gate" type="button" data-i18n="timeline.tabGate">Noise Gate (A/H/R)</button>
+            <button class="tab" data-mode="tilt" type="button" data-i18n="timeline.tabTilt">Spectral Tilt (H1-H2 / A3 / Slope)</button>
+            <button class="tab" data-mode="noise" type="button" data-i18n="timeline.tabNoise">Periodicity &amp; Noise (HNR / CPP)</button>
           </div>
           <div class="legend" id="featureLegend"></div>
         </div>
@@ -104,8 +108,8 @@
       <!-- Distribution & Segment Table -->
       <div class="card segments-card">
         <div class="card-header">
-          <h2>声区分布与分段详情</h2>
-          <span class="hint">点击任意分段即可跳转试听</span>
+          <h2 data-i18n="segments.title">Register Distribution &amp; Segments</h2>
+          <span class="hint" data-i18n="segments.hint">Click any segment row to jump and audition</span>
         </div>
         <div class="dist-bar" id="distributionBar"></div>
         <div class="dist-labels" id="distributionLabels"></div>
@@ -114,22 +118,22 @@
             <thead>
               <tr>
                 <th>#</th>
-                <th>时间段</th>
-                <th>时长</th>
-                <th>声区</th>
-                <th>置信度</th>
-                <th>平均音高</th>
-                <th>闭合/厚重度</th>
-                <th>气声度</th>
-                <th>边缘化</th>
-                <th>喉位</th>
-                <th>咽音</th>
-                <th>张力</th>
+                <th data-i18n="segments.colTime">Time Range</th>
+                <th data-i18n="segments.colDur">Duration</th>
+                <th data-i18n="segments.colReg">Register</th>
+                <th data-i18n="segments.colConf">Conf.</th>
+                <th data-i18n="segments.colPitch">Avg Pitch</th>
+                <th data-i18n="segments.colWeight">Weight</th>
+                <th data-i18n="segments.colBreath">Breathiness</th>
+                <th data-i18n="segments.colEdge">Edge</th>
+                <th data-i18n="segments.colLarynx">Larynx</th>
+                <th data-i18n="segments.colTwang">Twang</th>
+                <th data-i18n="segments.colTension">Tension</th>
               </tr>
             </thead>
             <tbody id="segmentTableBody">
               <tr>
-                <td colspan="12" class="empty-cell">请上传干声、录制一段人声，或点击「加载 6 声区测试音」开始调试。</td>
+                <td colspan="12" class="empty-cell" data-i18n="segments.emptyInitial">Upload an audio file, record your voice, or click "Load 6-Register Demo" to start.</td>
               </tr>
             </tbody>
           </table>
@@ -140,21 +144,21 @@
       <div class="card diagnosis-card">
         <div class="card-header">
           <div>
-            <h2>AI 声乐诊断报告 <span class="hint">（基于完整逐段上下文 · 点击 <code>[Seg #N]</code> 播放对应段落，点击时间戳跳转试听）</span></h2>
+            <h2><span data-i18n="diagnosis.title">AI Vocal Coach Diagnosis</span> <span class="hint" data-i18n="diagnosis.hint">(Full per-segment context · Click [Seg #N] to play segment, or timestamps to seek)</span></h2>
           </div>
-          <span class="hint" id="diagKeyStatus">检测 API Key 状态...</span>
+          <span class="hint" id="diagKeyStatus" data-i18n="diagnosis.keyChecking">Checking API key status...</span>
         </div>
 
         <div class="diag-controls">
           <div class="diag-field">
-            <label for="diagModelSelect">模型 (Gemini)</label>
+            <label for="diagModelSelect" data-i18n="diagnosis.modelLabel">Model (Gemini)</label>
             <select id="diagModelSelect">
-              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Tier 可用 · 默认)</option>
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Tier · Default)</option>
             </select>
           </div>
           <div class="diag-field">
-            <label for="diagApiKeyInput">Gemini API Key（可选，留空读环境变量）</label>
-            <input id="diagApiKeyInput" type="password" placeholder="AIza...（仅存本地浏览器）" autocomplete="off" />
+            <label for="diagApiKeyInput" data-i18n="diagnosis.apiKeyLabel">Gemini API Key (optional, uses server env if blank)</label>
+            <input id="diagApiKeyInput" type="password" data-i18n-placeholder="diagnosis.apiKeyPlaceholder" placeholder="AIza... (stored locally in browser only)" autocomplete="off" />
           </div>
         </div>
 
@@ -162,43 +166,44 @@
           <input
             id="diagNotesInput"
             type="text"
-            placeholder="可选补充：例如「这是咽音高音练习，重点帮我诊断有没有顶喉、拉大胸或换声断层」"
+            data-i18n-placeholder="diagnosis.notesPlaceholder"
+            placeholder="Optional notes: e.g. High twang exercise — check for high larynx, pulled chest, or bridge breaks"
           />
-          <button id="diagRunBtn" class="btn btn-primary" type="button" disabled>✨ 生成 AI 诊断报告</button>
-          <button id="diagCtxBtn" class="btn btn-secondary" type="button" disabled>查看分段上下文</button>
-          <button id="diagExportBtn" class="btn btn-ghost" type="button" disabled>导出 MD</button>
+          <button id="diagRunBtn" class="btn btn-primary" type="button" disabled data-i18n="diagnosis.runBtn">✨ Generate AI Diagnosis</button>
+          <button id="diagCtxBtn" class="btn btn-secondary" type="button" disabled data-i18n="diagnosis.ctxBtn">Inspect Context</button>
+          <button id="diagExportBtn" class="btn btn-ghost" type="button" disabled data-i18n="diagnosis.exportBtn">Export MD</button>
         </div>
 
         <div id="diagStatus" class="diag-status hidden"></div>
 
         <details id="diagContextDetails" class="diag-context hidden">
-          <summary>发送给 LLM 的逐段详细上下文 JSON（点击展开/收起）</summary>
+          <summary data-i18n="diagnosis.ctxSummary">Per-segment acoustic &amp; physiology JSON sent to LLM (click to toggle)</summary>
           <div class="diag-context-actions">
-            <button id="diagCopyCtxBtn" class="btn btn-ghost" type="button">复制 JSON 上下文</button>
+            <button id="diagCopyCtxBtn" class="btn btn-ghost" type="button" data-i18n="diagnosis.copyCtxBtn">Copy JSON Context</button>
             <span id="diagCtxStats" class="hint"></span>
           </div>
           <pre id="diagContextPre"></pre>
         </details>
 
         <details id="diagPromptDebugDetails" class="diag-debug-dropdown hidden">
-          <summary>🛠 Debug · 查看发送给 LLM 的完整 Prompt（System Instruction + User Input）</summary>
+          <summary data-i18n="diagnosis.debugSummary">🛠 Debug · Full LLM Prompt (System Instruction + User Input)</summary>
           <div class="diag-context-actions">
-            <button id="diagCopyFullPromptBtn" class="btn btn-ghost" type="button">复制完整 Prompt</button>
-            <button id="diagRefreshPromptBtn" class="btn btn-ghost" type="button">预览当前 Prompt</button>
+            <button id="diagCopyFullPromptBtn" class="btn btn-ghost" type="button" data-i18n="diagnosis.copyPromptBtn">Copy Full Prompt</button>
+            <button id="diagRefreshPromptBtn" class="btn btn-ghost" type="button" data-i18n="diagnosis.previewPromptBtn">Preview Prompt</button>
             <span id="diagPromptMeta" class="hint"></span>
           </div>
           <div class="debug-prompt-section">
             <div class="debug-prompt-label">system_instruction (System Prompt)</div>
-            <pre id="diagSystemPromptPre">尚未加载</pre>
+            <pre id="diagSystemPromptPre" data-i18n="diagnosis.notLoaded">Not loaded yet</pre>
           </div>
           <div class="debug-prompt-section">
-            <div class="debug-prompt-label">input (User Prompt + 逐段详细上下文)</div>
-            <pre id="diagUserPromptPre">尚未加载</pre>
+            <div class="debug-prompt-label">input (User Prompt + Per-Segment Context)</div>
+            <pre id="diagUserPromptPre" data-i18n="diagnosis.notLoaded">Not loaded yet</pre>
           </div>
         </details>
 
-        <div id="diagReportOutput" class="diag-report empty-report">
-          加载并分析音频后，点击「✨ 生成 AI 诊断报告」，将把每个分段的音高、声区、H1–H2、HNR、CPP、边缘化、喉位、咽音与张力等详细数据发送给 Gemini 生成专业声乐诊断。
+        <div id="diagReportOutput" class="diag-report empty-report" data-i18n="diagnosis.emptyInitial">
+          After analyzing a clip, click "✨ Generate AI Diagnosis" to send per-segment metrics to Gemini for a vocal coach report.
         </div>
       </div>
     </section>
@@ -208,22 +213,22 @@
       <!-- Vocal Fold Edge Vibration Scale Meter -->
       <div class="card edge-card">
         <div class="card-header">
-          <h2>声带边缘化程度量表</h2>
-          <span class="hint" id="edgeAvgLabel">平均 —</span>
+          <h2 data-i18n="edge.title">Vocal Fold Edge-Vibration Scale</h2>
+          <span class="hint" id="edgeAvgLabel" data-i18n="edge.avgEmpty">Avg —</span>
         </div>
 
         <div class="edge-header-row">
           <div class="edge-pct" id="edgePctValue">—</div>
-          <div id="edgeLevelPill" class="edge-level-pill muted-badge">未检测</div>
+          <div id="edgeLevelPill" class="edge-level-pill muted-badge" data-i18n="edge.unmeasured">Idle</div>
         </div>
 
         <div class="edge-meter">
           <div class="edge-meter-track">
-            <div class="edge-zone" style="width:25%;background:#ef4444" title="L1 全声带厚振 (0–25%)">L1</div>
-            <div class="edge-zone" style="width:20%;background:#f97316" title="L2 轻度边缘化 (25–45%)">L2</div>
-            <div class="edge-zone" style="width:20%;background:#eab308;color:#111" title="L3 中度边缘化 (45–65%)">L3</div>
-            <div class="edge-zone" style="width:17%;background:#14b8a6" title="L4 高度边缘化 (65–82%)">L4</div>
-            <div class="edge-zone" style="width:18%;background:#06b6d4" title="L5 极致边缘化 (82–100%)">L5</div>
+            <div class="edge-zone" style="width:25%;background:#ef4444" data-i18n-title="edge.L1.name" title="L1 Full Thick Fold">L1</div>
+            <div class="edge-zone" style="width:20%;background:#f97316" data-i18n-title="edge.L2.name" title="L2 Light Edge Mix">L2</div>
+            <div class="edge-zone" style="width:20%;background:#eab308;color:#111" data-i18n-title="edge.L3.name" title="L3 Balanced Edge">L3</div>
+            <div class="edge-zone" style="width:17%;background:#14b8a6" data-i18n-title="edge.L4.name" title="L4 Thin Edge">L4</div>
+            <div class="edge-zone" style="width:18%;background:#06b6d4" data-i18n-title="edge.L5.name" title="L5 Pure Edge Core">L5</div>
             <div class="edge-needle hidden" id="edgeNeedle"></div>
           </div>
           <div class="edge-ticks">
@@ -231,21 +236,21 @@
           </div>
         </div>
 
-        <p class="edge-desc" id="edgeDesc">声带边缘化 = 声带轻薄化 × 边缘有效闭合 × 声芯集中度（漏气假声不计入高边缘化）</p>
+        <p class="edge-desc" id="edgeDesc" data-i18n="edge.defaultDesc">Edge = Fold Thinness × Glottal Closure × Acoustic Core (breathy falsetto is marked Airy, not high edge)</p>
 
         <div class="edge-subbars">
           <div class="subbar-row">
-            <span>声带轻薄度 (Thinness)</span>
+            <span data-i18n="edge.thinness">Fold Thinness</span>
             <div class="subbar-track"><div class="subbar-fill" id="edgeThinFill" style="width:0%;background:#38bdf8"></div></div>
             <strong id="edgeThinVal">—</strong>
           </div>
           <div class="subbar-row">
-            <span>边缘闭合度 (Closure)</span>
+            <span data-i18n="edge.closure">Edge Closure</span>
             <div class="subbar-track"><div class="subbar-fill" id="edgeCloseFill" style="width:0%;background:#22c55e"></div></div>
             <strong id="edgeCloseVal">—</strong>
           </div>
           <div class="subbar-row">
-            <span>声芯集中度 (Core)</span>
+            <span data-i18n="edge.core">Core Focus</span>
             <div class="subbar-track"><div class="subbar-fill" id="edgeCoreFill" style="width:0%;background:#06b6d4"></div></div>
             <strong id="edgeCoreVal">—</strong>
           </div>
@@ -255,53 +260,53 @@
       <!-- Physiology Meters: Larynx Height / Twang / Vocal Fold Tension -->
       <div class="card phys-card">
         <div class="card-header">
-          <h2>喉位 · 咽音 · 声带张力</h2>
+          <h2 data-i18n="phys.title">Larynx · Twang · Fold Tension</h2>
           <span class="hint" id="formantSummary">F1/F2/F3 —</span>
         </div>
 
         <!-- 1. Larynx Height Bidirectional Meter -->
         <div class="phys-block">
           <div class="phys-row-top">
-            <span class="phys-label">喉位高低 (Larynx)</span>
+            <span class="phys-label" data-i18n="phys.larynxLabel">Larynx Height</span>
             <span id="larynxPill" class="edge-level-pill muted-badge">—</span>
           </div>
           <div class="bipolar-track">
-            <div class="bipolar-zone-low">低喉</div>
-            <div class="bipolar-zone-mid">中立</div>
-            <div class="bipolar-zone-high">高喉</div>
+            <div class="bipolar-zone-low" data-i18n="phys.larynxLowZone">Low</div>
+            <div class="bipolar-zone-mid" data-i18n="phys.larynxMidZone">Neutral</div>
+            <div class="bipolar-zone-high" data-i18n="phys.larynxHighZone">High</div>
             <div class="bipolar-center"></div>
             <div class="edge-needle hidden" id="larynxNeedle"></div>
           </div>
           <div class="edge-ticks">
-            <span>-100% 低</span><span>0 中立</span><span>+100% 高</span>
+            <span data-i18n="phys.larynxTickLow">-100% Low</span><span data-i18n="phys.larynxTickMid">0 Neutral</span><span data-i18n="phys.larynxTickHigh">+100% High</span>
           </div>
         </div>
 
         <!-- 2. Pharyngeal Resonance / Twang -->
         <div class="phys-block">
           <div class="phys-row-top">
-            <span class="phys-label">咽音 / Twang</span>
+            <span class="phys-label" data-i18n="phys.twangLabel">Pharyngeal Twang</span>
             <span id="twangPill" class="edge-level-pill muted-badge">—</span>
           </div>
           <div class="meter-bar-track">
             <div class="meter-bar-fill" id="twangFill" style="width:0%;background:linear-gradient(90deg,#eab308,#f97316)"></div>
           </div>
           <div class="edge-ticks">
-            <span>0% 无</span><span>25 轻</span><span>50 中</span><span>75 强Twang</span><span>100%</span>
+            <span data-i18n="phys.twangTick0">0% None</span><span data-i18n="phys.twangTick25">25 Light</span><span data-i18n="phys.twangTick50">50 Mod</span><span data-i18n="phys.twangTick75">75 Strong</span><span>100%</span>
           </div>
         </div>
 
         <!-- 3. Vocal Fold Tension -->
         <div class="phys-block">
           <div class="phys-row-top">
-            <span class="phys-label">声带张力 (Tension)</span>
+            <span class="phys-label" data-i18n="phys.tensionLabel">Vocal Fold Tension</span>
             <span id="tensionPill" class="edge-level-pill muted-badge">—</span>
           </div>
           <div class="edge-meter-track tension-track">
-            <div class="edge-zone" style="width:30%;background:#38bdf8">松弛</div>
-            <div class="edge-zone" style="width:30%;background:#22c55e">适中</div>
-            <div class="edge-zone" style="width:20%;background:#eab308;color:#111">较强</div>
-            <div class="edge-zone" style="width:20%;background:#ef4444">紧绷</div>
+            <div class="edge-zone" style="width:30%;background:#38bdf8" data-i18n="phys.tensionZone1">Relaxed</div>
+            <div class="edge-zone" style="width:30%;background:#22c55e" data-i18n="phys.tensionZone2">Balanced</div>
+            <div class="edge-zone" style="width:20%;background:#eab308;color:#111" data-i18n="phys.tensionZone3">Firm</div>
+            <div class="edge-zone" style="width:20%;background:#ef4444" data-i18n="phys.tensionZone4">Pressed</div>
             <div class="edge-needle hidden" id="tensionNeedle"></div>
           </div>
           <div class="edge-ticks">
@@ -313,8 +318,8 @@
       <!-- VST Preview X-Y Pad -->
       <div class="card xy-card">
         <div class="card-header">
-          <h2>VST 视觉原型 · 闭合 vs 气声</h2>
-          <span class="hint">X-Y 声区分布</span>
+          <h2 data-i18n="xy.title">VST Prototype · Weight vs Breathiness</h2>
+          <span class="hint" data-i18n="xy.hint">X-Y Register Map</span>
         </div>
         <div class="canvas-wrap">
           <canvas id="xyCanvas" height="230"></canvas>
@@ -324,7 +329,7 @@
       <!-- Raw DSP Frame Inspector -->
       <div class="card inspector-card">
         <div class="card-header">
-          <h2>当前帧 DSP 原始指标</h2>
+          <h2 data-i18n="inspector.title">Live Frame Raw DSP Metrics</h2>
           <span class="hint" id="inspectorTime">@ —</span>
         </div>
         <div class="kv-grid" id="dspInspector">
@@ -338,170 +343,168 @@
           <div class="kv"><span>YIN Aperiod.</span><strong id="vAper">—</strong></div>
           <div class="kv"><span>Weight</span><strong id="vWeight">—</strong></div>
           <div class="kv"><span>Breathiness</span><strong id="vBreath">—</strong></div>
-          <div class="kv"><span>边缘化 Edge</span><strong id="vEdge">—</strong></div>
-          <div class="kv"><span>声芯噪比</span><strong id="vCoreDb">—</strong></div>
-          <div class="kv"><span>Twang 增益</span><strong id="vTwangDb">—</strong></div>
-          <div class="kv"><span>共振峰 F3</span><strong id="vF3">—</strong></div>
+          <div class="kv"><span data-i18n="inspector.edge">Edge Scale</span><strong id="vEdge">—</strong></div>
+          <div class="kv"><span data-i18n="inspector.coreDb">Core SNR</span><strong id="vCoreDb">—</strong></div>
+          <div class="kv"><span data-i18n="inspector.twangDb">Twang Gain</span><strong id="vTwangDb">—</strong></div>
+          <div class="kv"><span data-i18n="inspector.f3">Formant F3</span><strong id="vF3">—</strong></div>
         </div>
       </div>
 
       <!-- AI Vocal Separation -->
       <div class="card separation-card">
         <div class="card-header">
-          <h2>AI 人声分离 (Vocal Separation)</h2>
-          <span id="sepDeviceBadge" class="sep-device-badge">检测设备...</span>
+          <h2 data-i18n="separation.title">AI Vocal Separation</h2>
+          <span id="sepDeviceBadge" class="sep-device-badge" data-i18n="separation.detecting">Detecting device...</span>
         </div>
 
         <label class="checkbox-label">
           <input id="sepEnabledToggle" type="checkbox" checked />
-          <span>分析前自动分离纯人声（去除钢琴/伴奏）</span>
+          <span data-i18n="separation.enable">Separate clean vocals before analysis (strip piano/backing)</span>
         </label>
 
         <div class="sep-model-field">
-          <label for="sepModelSelect">分离模型</label>
+          <label for="sepModelSelect" data-i18n="separation.modelLabel">Separation Model</label>
           <select id="sepModelSelect">
-            <option value="bs_roformer_1297">BS-RoFormer 1297 (旗舰人声分离 · 默认)</option>
+            <option value="bs_roformer_1297">BS-RoFormer 1297 (Flagship Vocals · Default)</option>
           </select>
-          <div id="sepModelDesc" class="sep-model-desc">
-            SDR 12.97 旗舰模型，人声/伴奏分离最干净，适合带钢琴或完整编曲的歌曲。
-          </div>
+          <div id="sepModelDesc" class="sep-model-desc"></div>
         </div>
 
-        <div id="sepStatsBox" class="sep-stats">上传音频后将自动先分离出纯人声轨，再进行降噪与声区分析。</div>
+        <div id="sepStatsBox" class="sep-stats" data-i18n="separation.defaultStats">Uploads will automatically isolate the clean vocal stem before denoising and register analysis.</div>
 
-        <button id="applySepBtn" class="btn btn-primary full-width-btn" type="button" disabled>
-          🎙 应用人声分离设置并重新分析
+        <button id="applySepBtn" class="btn btn-primary full-width-btn" type="button" disabled data-i18n="separation.applyBtn">
+          🎙 Apply Separation &amp; Re-Analyze
         </button>
       </div>
 
       <!-- Denoise & Noise Gate (Attack / Hold / Release) -->
       <div class="card denoise-card">
         <div class="card-header">
-          <h2>降噪与噪声门限 (Gate A/H/R)</h2>
-          <button id="resetDenoiseBtn" class="btn-link" type="button">重置</button>
+          <h2 data-i18n="denoise.title">Denoise &amp; Noise Gate (A/H/R)</h2>
+          <button id="resetDenoiseBtn" class="btn-link" type="button" data-i18n="denoise.reset">Reset</button>
         </div>
 
         <div class="denoise-toggles">
           <label class="checkbox-label">
             <input id="dnEnabledToggle" type="checkbox" checked />
-            <span>启用预处理降噪</span>
+            <span data-i18n="denoise.enable">Enable Preprocessing Denoise</span>
           </label>
           <label class="checkbox-label">
             <input id="dnGateToggle" type="checkbox" checked />
-            <span>启用门限 Gate</span>
+            <span data-i18n="denoise.gateEnable">Enable Noise Gate</span>
           </label>
         </div>
 
-        <div id="denoiseStatsBox" class="denoise-stats">上传或录音后自动执行 HPF + 频谱降噪 + A/H/R 门限。</div>
+        <div id="denoiseStatsBox" class="denoise-stats" data-i18n="denoise.defaultStats">Runs HPF + STFT spectral denoise + Attack/Hold/Release gate automatically.</div>
 
         <div class="slider-list">
           <div class="slider-item">
-            <div class="slider-top"><label for="dnHpfSlider">高通滤波 HPF (Hz)</label><span id="dnHpfVal">75 Hz</span></div>
+            <div class="slider-top"><label for="dnHpfSlider" data-i18n="denoise.hpf">High-Pass Filter HPF (Hz)</label><span id="dnHpfVal">75 Hz</span></div>
             <input id="dnHpfSlider" type="range" min="0" max="180" step="5" value="75" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="dnStrengthSlider">频谱降噪强度</label><span id="dnStrengthVal">45%</span></div>
+            <div class="slider-top"><label for="dnStrengthSlider" data-i18n="denoise.strength">Spectral Denoise Strength</label><span id="dnStrengthVal">45%</span></div>
             <input id="dnStrengthSlider" type="range" min="0" max="1" step="0.05" value="0.45" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="dnThreshSlider">门限阈值 Threshold (dBFS)</label><span id="dnThreshVal">-40.0 dB</span></div>
+            <div class="slider-top"><label for="dnThreshSlider" data-i18n="denoise.thresh">Gate Threshold (dBFS)</label><span id="dnThreshVal">-40.0 dB</span></div>
             <input id="dnThreshSlider" type="range" min="-65" max="-15" step="1" value="-40" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="dnHystSlider">迟滞宽度 Hysteresis (dB)</label><span id="dnHystVal">4.0 dB</span></div>
+            <div class="slider-top"><label for="dnHystSlider" data-i18n="denoise.hyst">Hysteresis (dB)</label><span id="dnHystVal">4.0 dB</span></div>
             <input id="dnHystSlider" type="range" min="0" max="12" step="0.5" value="4" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="dnAttackSlider">启动过滤 Attack (ms)</label><span id="dnAttackVal">8 ms</span></div>
+            <div class="slider-top"><label for="dnAttackSlider" data-i18n="denoise.attack">Attack Filter (ms)</label><span id="dnAttackVal">8 ms</span></div>
             <input id="dnAttackSlider" type="range" min="1" max="80" step="1" value="8" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="dnHoldSlider">保持时间 Hold (ms)</label><span id="dnHoldVal">60 ms</span></div>
+            <div class="slider-top"><label for="dnHoldSlider" data-i18n="denoise.hold">Hold Time (ms)</label><span id="dnHoldVal">60 ms</span></div>
             <input id="dnHoldSlider" type="range" min="0" max="250" step="5" value="60" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="dnReleaseSlider">释放过滤 Release (ms)</label><span id="dnReleaseVal">120 ms</span></div>
+            <div class="slider-top"><label for="dnReleaseSlider" data-i18n="denoise.release">Release Filter (ms)</label><span id="dnReleaseVal">120 ms</span></div>
             <input id="dnReleaseSlider" type="range" min="15" max="500" step="5" value="120" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="dnRangeSlider">门限衰减深度 Range (dB)</label><span id="dnRangeVal">-45 dB</span></div>
+            <div class="slider-top"><label for="dnRangeSlider" data-i18n="denoise.range">Gate Range / Floor (dB)</label><span id="dnRangeVal">-45 dB</span></div>
             <input id="dnRangeSlider" type="range" min="-75" max="0" step="1" value="-45" />
           </div>
         </div>
 
-        <button id="applyDenoiseBtn" class="btn btn-primary full-width-btn" type="button" disabled>
-          🎛 应用降噪 / 门限并重新分析
+        <button id="applyDenoiseBtn" class="btn btn-primary full-width-btn" type="button" disabled data-i18n="denoise.applyBtn">
+          🎛 Apply Denoise / Gate &amp; Re-Analyze
         </button>
       </div>
 
       <!-- Real-Time Debug Parameter Controls -->
       <div class="card controls-card">
         <div class="card-header">
-          <h2>实时调参（无需重算 DSP）</h2>
-          <button id="resetParamsBtn" class="btn-link" type="button">重置</button>
+          <h2 data-i18n="controls.title">Real-Time Classifier Tuning (No DSP Re-Run)</h2>
+          <button id="resetParamsBtn" class="btn-link" type="button" data-i18n="controls.reset">Reset</button>
         </div>
 
         <div class="auto-cal-box">
           <div class="auto-cal-top">
             <label class="checkbox-label">
               <input id="autoCalToggle" type="checkbox" checked />
-              <span>预处理时自动检测 P1 / P2 / F3</span>
+              <span data-i18n="controls.autoCal">Auto-detect P1 / P2 / F3 on preprocess</span>
             </label>
-            <button id="applyCalBtn" class="btn-link hidden" type="button">应用检测值</button>
+            <button id="applyCalBtn" class="btn-link hidden" type="button" data-i18n="controls.applyCal">Apply Detected</button>
           </div>
-          <div id="calSummary" class="cal-summary">上传或录音后将自动估算你的换声点与基准共振峰。</div>
+          <div id="calSummary" class="cal-summary" data-i18n="controls.calDefault">Personal passaggi (P1/P2) and neutral F3 will be estimated automatically.</div>
         </div>
 
         <div class="preset-row">
-          <button class="preset-btn active" data-preset="male" type="button">男声 E4–A4</button>
-          <button class="preset-btn" data-preset="female" type="button">女声 A4–D5</button>
-          <button class="preset-btn" data-preset="low_male" type="button">男低 C4–F4</button>
-          <button class="preset-btn" data-preset="high_female" type="button">女高 B4–E5</button>
+          <button class="preset-btn active" data-preset="male" type="button" data-i18n="controls.presetMale">Male E4–A4</button>
+          <button class="preset-btn" data-preset="female" type="button" data-i18n="controls.presetFemale">Female A4–D5</button>
+          <button class="preset-btn" data-preset="low_male" type="button" data-i18n="controls.presetLowMale">Bass/Baritone C4–F4</button>
+          <button class="preset-btn" data-preset="high_female" type="button" data-i18n="controls.presetHighFemale">Soprano B4–E5</button>
         </div>
 
         <div class="slider-list" id="sliderList">
           <div class="slider-item">
-            <div class="slider-top"><label for="p1Slider">第一换声点 P1</label><span id="p1Val">E4 (64)</span></div>
+            <div class="slider-top"><label for="p1Slider" data-i18n="controls.p1">First Passaggio (P1)</label><span id="p1Val">E4 (64)</span></div>
             <input id="p1Slider" type="range" min="48" max="76" step="0.5" value="64" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="p2Slider">第二换声点 P2</label><span id="p2Val">A4 (69)</span></div>
+            <div class="slider-top"><label for="p2Slider" data-i18n="controls.p2">Second Passaggio (P2)</label><span id="p2Val">A4 (69)</span></div>
             <input id="p2Slider" type="range" min="54" max="82" step="0.5" value="69" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="larynxF3Slider">中立喉位基准 F3 (Hz)</label><span id="larynxF3Val">2600</span></div>
+            <div class="slider-top"><label for="larynxF3Slider" data-i18n="controls.larynxF3">Neutral Larynx F3 (Hz)</label><span id="larynxF3Val">2600</span></div>
             <input id="larynxF3Slider" type="range" min="2100" max="3400" step="20" value="2600" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="h1h2ChestSlider">H1-H2 胸声参考 (dB)</label><span id="h1h2ChestVal">1.0</span></div>
+            <div class="slider-top"><label for="h1h2ChestSlider" data-i18n="controls.h1h2Chest">H1-H2 Chest Ref (dB)</label><span id="h1h2ChestVal">1.0</span></div>
             <input id="h1h2ChestSlider" type="range" min="-8" max="10" step="0.5" value="1" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="h1h2FalSlider">H1-H2 假声参考 (dB)</label><span id="h1h2FalVal">16.0</span></div>
+            <div class="slider-top"><label for="h1h2FalSlider" data-i18n="controls.h1h2Fal">H1-H2 Falsetto Ref (dB)</label><span id="h1h2FalVal">16.0</span></div>
             <input id="h1h2FalSlider" type="range" min="8" max="26" step="0.5" value="16" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="hnrBreathySlider">HNR 气声阈值 (dB)</label><span id="hnrBreathyVal">9.0</span></div>
+            <div class="slider-top"><label for="hnrBreathySlider" data-i18n="controls.hnrBreathy">HNR Breathy Ref (dB)</label><span id="hnrBreathyVal">9.0</span></div>
             <input id="hnrBreathySlider" type="range" min="0" max="18" step="0.5" value="9" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="hnrCleanSlider">HNR 干净阈值 (dB)</label><span id="hnrCleanVal">21.0</span></div>
+            <div class="slider-top"><label for="hnrCleanSlider" data-i18n="controls.hnrClean">HNR Clean Ref (dB)</label><span id="hnrCleanVal">21.0</span></div>
             <input id="hnrCleanSlider" type="range" min="12" max="30" step="0.5" value="21" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="weightBiasSlider">厚重度偏置 (Weight Bias)</label><span id="weightBiasVal">0.00</span></div>
+            <div class="slider-top"><label for="weightBiasSlider" data-i18n="controls.weightBias">Weight Bias</label><span id="weightBiasVal">0.00</span></div>
             <input id="weightBiasSlider" type="range" min="-0.3" max="0.3" step="0.02" value="0" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="breathBiasSlider">气声偏置 (Breath Bias)</label><span id="breathBiasVal">0.00</span></div>
+            <div class="slider-top"><label for="breathBiasSlider" data-i18n="controls.breathBias">Breathiness Bias</label><span id="breathBiasVal">0.00</span></div>
             <input id="breathBiasSlider" type="range" min="-0.3" max="0.3" step="0.02" value="0" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="smoothSlider">平滑窗口 (ms)</label><span id="smoothVal">140</span></div>
+            <div class="slider-top"><label for="smoothSlider" data-i18n="controls.smooth">Smoothing Window (ms)</label><span id="smoothVal">140</span></div>
             <input id="smoothSlider" type="range" min="40" max="400" step="20" value="140" />
           </div>
           <div class="slider-item">
-            <div class="slider-top"><label for="minSegSlider">最短分段 (ms)</label><span id="minSegVal">160</span></div>
+            <div class="slider-top"><label for="minSegSlider" data-i18n="controls.minSeg">Min Segment (ms)</label><span id="minSegVal">160</span></div>
             <input id="minSegSlider" type="range" min="60" max="500" step="20" value="160" />
           </div>
         </div>
@@ -510,6 +513,7 @@
   </main>
 
   <audio id="audioPlayer" preload="auto"></audio>
-  <script src="/static/app.js?v=13"></script>
+  <script src="/static/i18n.js?v=17"></script>
+  <script src="/static/app.js?v=17"></script>
 </body>
 </html>

@@ -1,4 +1,6 @@
 (() => {
+  const i18n = window.VocalI18n;
+  const t = (key, params) => i18n.t(key, params);
   const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
   function midiToNote(midi) {
@@ -6,6 +8,33 @@
     const name = NOTE_NAMES[((r % 12) + 12) % 12];
     const oct = Math.floor(r / 12) - 1;
     return `${name}${oct}`;
+  }
+
+  function regLabel(regId) {
+    const key = `registers.${regId}.name`;
+    const translated = t(key);
+    if (translated !== key) return translated;
+    const reg = state.regMap[regId];
+    if (!reg) return regId;
+    return i18n.getLocale() === "en-US" ? reg.en_name || reg.zh_name : reg.zh_name;
+  }
+
+  function sepModelLabel(modelId, fallbackLabel = "") {
+    const key = `separation.models.${modelId}.label`;
+    const val = t(key);
+    return val !== key ? val : fallbackLabel || modelId;
+  }
+
+  function getSepModelDesc(modelId, fallbackDesc = "") {
+    const key = `separation.models.${modelId}.desc`;
+    const val = t(key);
+    return val !== key ? val : fallbackDesc;
+  }
+
+  function geminiModelLabel(modelId, fallbackLabel = "") {
+    const key = `gemini.models.${modelId}`;
+    const val = t(key);
+    return val !== key ? val : fallbackLabel || modelId;
   }
 
   const state = {
@@ -81,34 +110,57 @@
   const currentTimeEl = document.getElementById("currentTime");
   const totalTimeEl = document.getElementById("totalTime");
   const fileNameLabel = document.getElementById("fileNameLabel");
-  const EDGE_LEVEL_META = {
-    L1: { zh: "L1 全声带厚振", color: "#ef4444", desc: "全声带厚重振动（胸声主导，声带质量厚）" },
-    L2: { zh: "L2 轻度边缘化", color: "#f97316", desc: "声带开始去重，但仍保留明显胸声厚实感（强混）" },
-    L3: { zh: "L3 中度边缘化", color: "#eab308", desc: "声带适度拉长变薄且闭合均衡（平衡混）" },
-    L4: { zh: "L4 高度边缘化", color: "#14b8a6", desc: "声带轻薄边缘清晰闭合，无明显漏气（弱混/轻混）" },
-    L5: { zh: "L5 极致边缘化", color: "#06b6d4", desc: "高纯净度声带边缘振动，声芯集中（头声/轻机能）" },
-    AIRY: { zh: "⚠ 漏气未闭", color: "#a855f7", desc: "声带虽薄但声门漏气较多，属于假声/气声，非有效边缘化" },
+  const EDGE_COLORS = {
+    L1: "#ef4444",
+    L2: "#f97316",
+    L3: "#eab308",
+    L4: "#14b8a6",
+    L5: "#06b6d4",
+    AIRY: "#a855f7",
+  };
+  const LARYNX_COLORS = { LOW: "#38bdf8", NEUTRAL: "#22c55e", HIGH: "#f97316" };
+  const TWANG_COLORS = { NONE: "#64748b", LIGHT: "#eab308", MODERATE: "#f59e0b", STRONG: "#f97316" };
+  const TENSION_COLORS = {
+    RELAXED: "#38bdf8",
+    BALANCED: "#22c55e",
+    FIRM: "#eab308",
+    PRESSED: "#ef4444",
   };
 
-  const LARYNX_META = {
-    LOW: { zh: "低喉位", short: "低", color: "#38bdf8" },
-    NEUTRAL: { zh: "中立喉位", short: "中", color: "#22c55e" },
-    HIGH: { zh: "高喉位", short: "高", color: "#f97316" },
-  };
+  function getEdgeMeta(level) {
+    const lvl = EDGE_COLORS[level] ? level : "L3";
+    return {
+      label: t(`edge.${lvl}.name`),
+      short: t(`edge.${lvl}.short`),
+      color: EDGE_COLORS[lvl],
+      desc: t(`edge.${lvl}.desc`),
+    };
+  }
 
-  const TWANG_META = {
-    NONE: { zh: "无/极弱", color: "#64748b" },
-    LIGHT: { zh: "轻度咽音", color: "#eab308" },
-    MODERATE: { zh: "中度咽音", color: "#f59e0b" },
-    STRONG: { zh: "强Twang", color: "#f97316" },
-  };
+  function getLarynxMeta(level) {
+    const lvl = LARYNX_COLORS[level] ? level : "NEUTRAL";
+    return {
+      label: t(`larynx.${lvl}.name`),
+      short: t(`larynx.${lvl}.short`),
+      color: LARYNX_COLORS[lvl],
+    };
+  }
 
-  const TENSION_META = {
-    RELAXED: { zh: "松弛", color: "#38bdf8" },
-    BALANCED: { zh: "适中张力", color: "#22c55e" },
-    FIRM: { zh: "较强张力", color: "#eab308" },
-    PRESSED: { zh: "紧绷预警", color: "#ef4444" },
-  };
+  function getTwangMeta(level) {
+    const lvl = TWANG_COLORS[level] ? level : "NONE";
+    return {
+      label: t(`twang.${lvl}.name`),
+      color: TWANG_COLORS[lvl],
+    };
+  }
+
+  function getTensionMeta(level) {
+    const lvl = TENSION_COLORS[level] ? level : "BALANCED";
+    return {
+      label: t(`tension.${lvl}.name`),
+      color: TENSION_COLORS[lvl],
+    };
+  }
 
   const liveRegisterBadge = document.getElementById("liveRegisterBadge");
   const livePitchEl = document.getElementById("livePitch");
@@ -219,8 +271,8 @@
     const models = state.meta?.separation?.models || [];
     const found = models.find((m) => m.id === sepModelSelect.value);
     if (found) {
-      const cacheTag = found.cached ? "✓ 已缓存本地" : "⬇ 首次使用将自动下载";
-      sepModelDesc.textContent = `${found.description}（${found.arch} · ${cacheTag}）`;
+      const cacheTag = found.cached ? t("separation.cachedTag") : t("separation.autoDownloadTag");
+      sepModelDesc.textContent = `${getSepModelDesc(found.id, found.description)} (${found.arch} · ${cacheTag})`;
     }
   }
 
@@ -235,16 +287,23 @@
 
   function renderSeparationStats(stats) {
     if (!stats) {
-      sepStatsBox.textContent = "上传音频后将自动先分离出纯人声轨，再进行降噪与声区分析。";
+      sepStatsBox.textContent = t("separation.defaultStats");
       return;
     }
     if (!stats.enabled) {
-      sepStatsBox.textContent = `人声分离已关闭（直接分析原音频 · 声道 ${stats.input_channels}ch @ ${stats.sample_rate} Hz）`;
+      sepStatsBox.textContent = t("separation.disabledStats", {
+        channels: stats.input_channels,
+        sr: stats.sample_rate,
+      });
       return;
     }
-    sepStatsBox.textContent =
-      `✓ ${stats.model_label} · ${stats.device} · 耗时 ${stats.elapsed_s}s · ` +
-      `已剥离 ${stats.removed_energy_pct}% 伴奏/非人声能量（人声均方根 ${stats.vocal_rms_db} dBFS）`;
+    sepStatsBox.textContent = t("separation.enabledStats", {
+      model: sepModelLabel(stats.model_id, stats.model_label),
+      device: stats.device,
+      elapsed: stats.elapsed_s,
+      removed: stats.removed_energy_pct,
+      rms: stats.vocal_rms_db,
+    });
   }
 
   function getCurrentDenoiseConfig() {
@@ -265,7 +324,7 @@
 
   function updateDenoiseLabels() {
     const hpf = parseFloat(dnSliders.highpass_hz.value);
-    document.getElementById("dnHpfVal").textContent = hpf > 0 ? `${hpf} Hz` : "关闭";
+    document.getElementById("dnHpfVal").textContent = hpf > 0 ? `${hpf} Hz` : t("denoise.off");
     document.getElementById("dnStrengthVal").textContent = `${Math.round(parseFloat(dnSliders.denoise_strength.value) * 100)}%`;
     document.getElementById("dnThreshVal").textContent = `${parseFloat(dnSliders.gate_threshold_db.value).toFixed(1)} dB`;
     document.getElementById("dnHystVal").textContent = `${parseFloat(dnSliders.gate_hysteresis_db.value).toFixed(1)} dB`;
@@ -287,16 +346,22 @@
 
   function renderDenoiseStats(stats) {
     if (!stats) {
-      denoiseStatsBox.textContent = "上传或录音后自动执行 HPF + 频谱降噪 + A/H/R 门限。";
+      denoiseStatsBox.textContent = t("denoise.defaultStats");
       return;
     }
     if (!stats.enabled) {
-      denoiseStatsBox.textContent = `预处理降噪已关闭（当前底噪 ${stats.noise_floor_before_db} dBFS，峰值 ${stats.peak_before_db} dBFS）`;
+      denoiseStatsBox.textContent = t("denoise.disabledStats", {
+        before: stats.noise_floor_before_db,
+        peak: stats.peak_before_db,
+      });
       return;
     }
-    denoiseStatsBox.textContent =
-      `底噪 ${stats.noise_floor_before_db} → ${stats.noise_floor_after_db} dBFS` +
-      `（降噪 -${stats.noise_reduction_db} dB）· 门限关闭占比 ${stats.gate_closed_pct}%`;
+    denoiseStatsBox.textContent = t("denoise.enabledStats", {
+      before: stats.noise_floor_before_db,
+      after: stats.noise_floor_after_db,
+      reduction: stats.noise_reduction_db,
+      closed: stats.gate_closed_pct,
+    });
   }
 
   function setStatus(msg, isError = false) {
@@ -336,13 +401,13 @@
       const res = await fetch(`/api/jobs/${jobId}`);
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || "查询预处理进度失败");
+        throw new Error(data.detail || t("status.pollError"));
       }
       if (data.status === "error") {
-        throw new Error(data.error || "预处理失败");
+        throw new Error(data.error || t("status.jobFailed"));
       }
       const mappedPct = basePct + (data.progress / 100) * span;
-      showProgress(mappedPct, data.stage || "处理中...", startMs);
+      showProgress(mappedPct, data.stage || t("progress.preparing"), startMs);
       if (data.status === "done") {
         return data.result;
       }
@@ -399,25 +464,24 @@
     updateSliderLabels();
   }
 
-  async function initMeta() {
-    const res = await fetch("/api/meta");
-    state.meta = await res.json();
-    state.regMap = {};
+  function renderMetaLocalizedControls() {
+    if (!state.meta) return;
     registerLegendEl.innerHTML = "";
     liveProbBarsEl.innerHTML = "";
 
     state.meta.registers.forEach((reg) => {
       state.regMap[reg.id] = reg;
+      const name = regLabel(reg.id);
       const item = document.createElement("span");
       item.className = "legend-item";
-      item.innerHTML = `<span class="legend-swatch" style="background:${reg.color}"></span>${reg.zh_name}`;
+      item.innerHTML = `<span class="legend-swatch" style="background:${reg.color}"></span>${name}`;
       registerLegendEl.appendChild(item);
 
       const prob = document.createElement("div");
       prob.className = "prob-item";
       prob.innerHTML = `
         <div class="prob-item-top">
-          <span>${reg.zh_name}</span>
+          <span>${name}</span>
           <span id="prob-val-${reg.id}">0%</span>
         </div>
         <div class="prob-track">
@@ -429,26 +493,109 @@
       dom.probFills[reg.id] = prob.querySelector(`#prob-fill-${reg.id}`);
     });
 
-    applyParamsToSliders(state.meta.default_params);
     if (state.meta.separation) {
       const sepMeta = state.meta.separation;
+      const prevSepModel = sepModelSelect.value || state.meta.default_separation?.model;
       sepModelSelect.innerHTML = "";
       (sepMeta.models || []).forEach((m) => {
         const opt = document.createElement("option");
         opt.value = m.id;
-        opt.textContent = m.cached ? `${m.label} [已缓存]` : m.label;
+        const lbl = sepModelLabel(m.id, m.label);
+        opt.textContent = m.cached ? `${lbl} [${t("separation.cached")}]` : lbl;
         sepModelSelect.appendChild(opt);
       });
+      if (prevSepModel && Array.from(sepModelSelect.options).some((o) => o.value === prevSepModel)) {
+        sepModelSelect.value = prevSepModel;
+      }
       sepDeviceBadge.textContent = sepMeta.device || "CPU";
       sepDeviceBadge.classList.toggle("gpu", Boolean(sepMeta.cuda_available));
       if (!sepMeta.available) {
         sepEnabledToggle.checked = false;
         sepEnabledToggle.disabled = true;
-        sepStatsBox.textContent = "未检测到 audio-separator 依赖，已禁用 AI 人声分离。";
-      } else if (state.meta.default_separation) {
-        applySeparationConfigToUi(state.meta.default_separation);
+        sepStatsBox.textContent = t("separation.unavailable");
       }
       updateSeparationModelDesc();
+    }
+
+    if (state.meta.gemini) {
+      const prevGemModel = diagModelSelect.value || state.meta.gemini.default_model;
+      diagModelSelect.innerHTML = "";
+      (state.meta.gemini.models || []).forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = geminiModelLabel(m.id, m.label);
+        diagModelSelect.appendChild(opt);
+      });
+      if (prevGemModel && Array.from(diagModelSelect.options).some((o) => o.value === prevGemModel)) {
+        diagModelSelect.value = prevGemModel;
+      }
+      diagKeyStatusEl.textContent = state.meta.gemini.has_server_api_key
+        ? t("diagnosis.keyConfigured")
+        : t("diagnosis.keyMissing");
+    }
+
+    updateDenoiseLabels();
+  }
+
+  function updateLangButtons() {
+    const active = i18n.getLocale();
+    document.querySelectorAll("#langSwitch .lang-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lang === active);
+    });
+  }
+
+  function refreshAllLocalizedViews() {
+    updateLangButtons();
+    renderMetaLocalizedControls();
+    playBtn.textContent = state.isPlaying ? t("transport.pause") : t("transport.play");
+    recordBtn.textContent = state.recording ? t("toolbar.stopRecord") : t("toolbar.record");
+    if (!state.sessionId) {
+      fileNameLabel.textContent = t("transport.noFile");
+      diagReportOutput.textContent = t("diagnosis.emptyInitial");
+      renderSeparationStats(null);
+      renderDenoiseStats(null);
+      renderCalibrationSummary(null);
+    } else {
+      renderSeparationStats(state.analysis?.separation_stats);
+      renderDenoiseStats(state.analysis?.denoise_stats);
+      renderCalibrationSummary(state.analysis?.calibration);
+      if (state.lastReportMarkdown) {
+        diagReportOutput.innerHTML = renderMarkdownWithTimestamps(state.lastReportMarkdown);
+      } else if (state.analysis) {
+        diagReportOutput.textContent = t("diagnosis.readyHint", {
+          count: state.analysis.segments.length,
+          model: diagModelSelect.value || "gemini-3.5-flash-lite",
+        });
+      }
+      if (state.lastDebugPrompt) {
+        renderDebugPrompt(state.lastDebugPrompt);
+      }
+    }
+    renderDistribution();
+    renderSegmentTable();
+    updateEdgeAverage();
+    renderFeatureLegend(state.featureMode);
+    rebuildAllLayers();
+    state.lastInspectorIdx = -1;
+    if (state.analysis) {
+      updateInspectorAtTime(state.hoverTime ?? state.cursorTime, true);
+    }
+  }
+
+  async function initMeta() {
+    const preferred = i18n.detectPreferredLocale();
+    const res = await fetch(`/api/meta?lang=${encodeURIComponent(preferred)}`);
+    state.meta = await res.json();
+    state.regMap = {};
+    if (state.meta.i18n) {
+      i18n.init(state.meta.i18n);
+    }
+    updateLangButtons();
+
+    renderMetaLocalizedControls();
+    applyParamsToSliders(state.meta.default_params);
+    if (state.meta.separation?.available && state.meta.default_separation) {
+      applySeparationConfigToUi(state.meta.default_separation);
     }
     if (state.meta.default_denoise) {
       applyDenoiseConfigToUi(state.meta.default_denoise);
@@ -458,22 +605,6 @@
     debugModeBadge.classList.toggle("hidden", !state.debugEnabled);
     diagPromptDebugDetails.classList.toggle("hidden", !state.debugEnabled);
 
-    // Populate Gemini model dropdown & key indicator
-    if (state.meta.gemini) {
-      diagModelSelect.innerHTML = "";
-      (state.meta.gemini.models || []).forEach((m) => {
-        const opt = document.createElement("option");
-        opt.value = m.id;
-        opt.textContent = m.label || m.id;
-        diagModelSelect.appendChild(opt);
-      });
-      if (state.meta.gemini.default_model) {
-        diagModelSelect.value = state.meta.gemini.default_model;
-      }
-      diagKeyStatusEl.textContent = state.meta.gemini.has_server_api_key
-        ? "✓ 服务端已配置 GEMINI_API_KEY"
-        : "未检测到环境变量 GEMINI_API_KEY（可在下方直接填写）";
-    }
     const savedKey = localStorage.getItem("vocal_analyzer_gemini_key");
     if (savedKey) diagApiKeyInput.value = savedKey;
   }
@@ -509,13 +640,15 @@
     diagStatusEl.classList.add("hidden");
     if (state.debugEnabled) {
       diagPromptDebugDetails.open = false;
-      diagSystemPromptPre.textContent = "点击「预览当前 Prompt」或「生成 AI 诊断报告」查看完整发送内容。";
-      diagUserPromptPre.textContent = "尚未加载";
+      diagSystemPromptPre.textContent = t("diagnosis.debugPromptHint");
+      diagUserPromptPre.textContent = t("diagnosis.notLoaded");
       diagPromptMetaEl.textContent = "";
     }
     diagReportOutput.classList.add("empty-report");
-    diagReportOutput.textContent =
-      `已就绪（共 ${payload.analysis.segments.length} 个分段）。点击「✨ 生成 AI 诊断报告」调用 ${diagModelSelect.value || "gemini-3.5-flash-lite"} 生成详细诊断。`;
+    diagReportOutput.textContent = t("diagnosis.readyHint", {
+      count: payload.analysis.segments.length,
+      model: diagModelSelect.value || "gemini-3.5-flash-lite",
+    });
 
     // Sync sliders to the actual params used (including auto-calibrated P1/P2/F3)
     if (payload.analysis.params) {
@@ -555,45 +688,67 @@
 
   function renderCalibrationSummary(cal) {
     if (!cal) {
-      calSummaryEl.textContent = "上传或录音后将自动估算你的换声点与基准共振峰。";
+      calSummaryEl.textContent = t("controls.calDefault");
       applyCalBtn.classList.add("hidden");
       return;
     }
     const confPct = Math.round((cal.confidence || 0) * 100);
-    const modeTag = cal.method === "transition" ? "声学过渡检测" : cal.method === "tessitura_formant" ? "音域+F3估算" : "默认回退";
+    const modeTag =
+      cal.method === "transition"
+        ? t("calibration.methodTransition")
+        : cal.method === "tessitura_formant"
+          ? t("calibration.methodTessitura")
+          : t("calibration.methodFallback");
+    const reasonText =
+      cal.method === "transition"
+        ? t("calibration.reasonTransition", {
+            low: cal.pitch_low_note || "—",
+            high: cal.pitch_high_note || "—",
+            span: Number(cal.pitch_range_semitones || 0).toFixed(1),
+            f3: Math.round(cal.larynx_neutral_f3_hz),
+          })
+        : cal.method === "tessitura_formant"
+          ? t("calibration.reasonTessitura", {
+              low: cal.pitch_low_note || "—",
+              high: cal.pitch_high_note || "—",
+              span: Number(cal.pitch_range_semitones || 0).toFixed(1),
+              f3: Math.round(cal.larynx_neutral_f3_hz),
+            })
+          : t("calibration.reasonFallback");
     calSummaryEl.innerHTML =
       `<strong>P1 ${cal.passaggio_1_note}</strong> (${cal.passaggio_1_midi.toFixed(1)}) · ` +
       `<strong>P2 ${cal.passaggio_2_note}</strong> (${cal.passaggio_2_midi.toFixed(1)}) · ` +
       `<strong>F3 ${Math.round(cal.larynx_neutral_f3_hz)} Hz</strong> · ` +
-      `置信度 <strong>${confPct}%</strong> (${modeTag})<br/>${cal.reason}`;
+      `${t("calibration.confidence")} <strong>${confPct}%</strong> (${modeTag})<br/>${reasonText}`;
     applyCalBtn.classList.toggle("hidden", cal.confidence <= 0);
   }
 
   function updateEdgeAverage() {
     const lbl = document.getElementById("edgeAvgLabel");
     if (!state.analysis) {
-      lbl.textContent = "平均 —";
+      lbl.textContent = t("edge.avgEmpty");
       return;
     }
     const vals = state.analysis.predictions
       .filter((p) => p.voiced && p.edge_degree !== null)
       .map((p) => p.edge_degree);
     if (!vals.length) {
-      lbl.textContent = "平均 —";
+      lbl.textContent = t("edge.avgEmpty");
       return;
     }
     const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-    lbl.textContent = `全段均值 ${Math.round(avg * 100)}%`;
+    lbl.textContent = t("edge.avgValue", { pct: Math.round(avg * 100) });
   }
 
   async function loadDemo() {
     const startMs = performance.now();
     setStatus("");
     setBusy(true);
-    showProgress(2, "启动 6 声区测试音任务...", startMs);
+    showProgress(2, t("progress.startDemo"), startMs);
     try {
       const autoCal = autoCalToggle.checked ? "true" : "false";
-      const res = await fetch(`/api/jobs/demo?auto_calibrate=${autoCal}`, {
+      const lang = encodeURIComponent(i18n.getLocale());
+      const res = await fetch(`/api/jobs/demo?auto_calibrate=${autoCal}&lang=${lang}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(getCurrentParams()),
@@ -601,12 +756,12 @@
       if (!res.ok) throw new Error(await res.text());
       const { job_id } = await res.json();
       const payload = await pollJobUntilDone(job_id, startMs, 5);
-      showProgress(100, "渲染图表...", startMs);
+      showProgress(100, t("progress.rendering"), startMs);
       applySessionPayload(payload);
       const totalSec = ((performance.now() - startMs) / 1000).toFixed(1);
-      setStatus(`已加载 6 声区测试音（耗时 ${totalSec}s）。点击时间轴或按空格键播放。`);
+      setStatus(t("status.demoLoaded", { sec: totalSec }));
     } catch (err) {
-      setStatus(`加载测试音失败: ${err.message}`, true);
+      setStatus(t("status.demoFailed", { error: err.message }), true);
     } finally {
       setBusy(false);
       hideProgress();
@@ -626,12 +781,12 @@
         try {
           const data = JSON.parse(xhr.responseText);
           if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-          else reject(new Error(data.detail || `请求失败 (${xhr.status})`));
+          else reject(new Error(data.detail || t("status.serverError", { status: xhr.status })));
         } catch {
-          reject(new Error(`服务器返回异常 (${xhr.status})`));
+          reject(new Error(t("status.serverError", { status: xhr.status })));
         }
       };
-      xhr.onerror = () => reject(new Error("网络连接失败"));
+      xhr.onerror = () => reject(new Error(t("status.networkError")));
       xhr.send(formData);
     });
   }
@@ -640,7 +795,7 @@
     const startMs = performance.now();
     setStatus("");
     setBusy(true);
-    showProgress(1, `上传音频 ${filename}...`, startMs);
+    showProgress(1, t("progress.uploading", { filename }), startMs);
 
     const form = new FormData();
     form.append("file", fileOrBlob, filename);
@@ -648,20 +803,26 @@
     form.append("separation_json", JSON.stringify(getCurrentSeparationConfig()));
     form.append("denoise_json", JSON.stringify(getCurrentDenoiseConfig()));
     form.append("auto_calibrate", autoCalToggle.checked ? "true" : "false");
+    form.append("locale", i18n.getLocale());
 
     try {
       const { job_id } = await postFormWithUploadProgress("/api/jobs/analyze", form, (frac) => {
-        showProgress(1 + frac * 11, `上传音频 ${filename}...`, startMs);
+        showProgress(1 + frac * 11, t("progress.uploading", { filename }), startMs);
       });
       const data = await pollJobUntilDone(job_id, startMs, 12);
-      showProgress(100, "渲染图表...", startMs);
+      showProgress(100, t("progress.rendering"), startMs);
       applySessionPayload(data);
       const totalSec = ((performance.now() - startMs) / 1000).toFixed(1);
       setStatus(
-        `分析完成：${filename}（时长 ${data.analysis.duration_s.toFixed(2)}s，识别到 ${data.analysis.segments.length} 个声区段落，预处理耗时 ${totalSec}s）`
+        t("status.analyzeDone", {
+          filename,
+          dur: data.analysis.duration_s.toFixed(2),
+          segs: data.analysis.segments.length,
+          sec: totalSec,
+        })
       );
     } catch (err) {
-      setStatus(`分析出错: ${err.message}`, true);
+      setStatus(t("status.analyzeFailed", { error: err.message }), true);
     } finally {
       setBusy(false);
       hideProgress();
@@ -721,7 +882,7 @@
     const pred = state.analysis.predictions[idx];
 
     dom.inspectorTime.textContent = `@ ${frame.time_s.toFixed(2)}s`;
-    dom.vF0.textContent = frame.voiced ? `${frame.f0_hz} Hz (${frame.note})` : "无声/气声";
+    dom.vF0.textContent = frame.voiced ? `${frame.f0_hz} Hz (${frame.note})` : t("inspector.unvoiced");
     dom.vRms.textContent = `${frame.rms_db} dB`;
     dom.vH1H2.textContent = frame.h1_h2_db !== null ? `${frame.h1_h2_db} dB` : "—";
     dom.vH1A3.textContent = frame.h1_a3_db !== null ? `${frame.h1_a3_db} dB` : "—";
@@ -743,24 +904,24 @@
       const f3 = frame.f3_hz !== null ? Math.round(frame.f3_hz) : "—";
       dom.formantSummary.textContent = `F1/F2/F3: ${f1} / ${f2} / ${f3} Hz`;
 
-      const lm = LARYNX_META[pred.larynx_level] || LARYNX_META.NEUTRAL;
+      const lm = getLarynxMeta(pred.larynx_level);
       const lPct = Math.round(pred.larynx_height * 100);
-      dom.larynxPill.textContent = `${lm.zh} (${lPct >= 0 ? "+" : ""}${lPct}%)`;
+      dom.larynxPill.textContent = `${lm.label} (${lPct >= 0 ? "+" : ""}${lPct}%)`;
       dom.larynxPill.style.background = lm.color;
       dom.larynxPill.classList.remove("muted-badge");
       dom.larynxNeedle.style.left = `${Math.max(0, Math.min(100, (pred.larynx_height + 1) * 50))}%`;
       dom.larynxNeedle.classList.remove("hidden");
 
-      const tm = TWANG_META[pred.twang_level] || TWANG_META.NONE;
+      const tm = getTwangMeta(pred.twang_level);
       const tPct = Math.round((pred.twang_degree || 0) * 100);
-      dom.twangPill.textContent = `${tm.zh} · ${tPct}%`;
+      dom.twangPill.textContent = `${tm.label} · ${tPct}%`;
       dom.twangPill.style.background = tm.color;
       dom.twangPill.classList.remove("muted-badge");
       dom.twangFill.style.width = `${tPct}%`;
 
-      const sm = TENSION_META[pred.tension_level] || TENSION_META.BALANCED;
+      const sm = getTensionMeta(pred.tension_level);
       const sPct = Math.round((pred.tension_degree || 0) * 100);
-      dom.tensionPill.textContent = `${sm.zh} · ${sPct}%`;
+      dom.tensionPill.textContent = `${sm.label} · ${sPct}%`;
       dom.tensionPill.style.background = sm.color;
       dom.tensionPill.classList.remove("muted-badge");
       dom.tensionNeedle.style.left = `${sPct}%`;
@@ -780,17 +941,17 @@
     // Update Edge Scale Meter card & top badge
     if (pred.voiced && pred.edge_degree !== null && pred.edge_level) {
       const pct = Math.round(pred.edge_degree * 100);
-      const em = EDGE_LEVEL_META[pred.edge_level] || EDGE_LEVEL_META.L3;
+      const em = getEdgeMeta(pred.edge_level);
       dom.edgePctValue.textContent = `${pct}%`;
       dom.edgePctValue.style.color = em.color;
-      dom.edgeLevelPill.textContent = em.zh;
+      dom.edgeLevelPill.textContent = em.label;
       dom.edgeLevelPill.style.background = em.color;
       dom.edgeLevelPill.classList.remove("muted-badge");
       dom.edgeNeedle.style.left = `${pct}%`;
       dom.edgeNeedle.classList.remove("hidden");
       dom.edgeDesc.textContent = em.desc;
 
-      liveEdgeBadge.textContent = `${em.zh} · ${pct}%`;
+      liveEdgeBadge.textContent = `${em.label} · ${pct}%`;
       liveEdgeBadge.style.background = em.color;
       liveEdgeBadge.classList.remove("muted-badge");
 
@@ -806,7 +967,7 @@
     } else {
       dom.edgePctValue.textContent = "—";
       dom.edgePctValue.style.color = "#64748b";
-      dom.edgeLevelPill.textContent = "无声 / 气口";
+      dom.edgeLevelPill.textContent = t("transport.unvoiced");
       dom.edgeLevelPill.style.background = "";
       dom.edgeLevelPill.classList.add("muted-badge");
       dom.edgeNeedle.classList.add("hidden");
@@ -823,12 +984,12 @@
 
     if (pred.voiced && pred.register && state.regMap[pred.register]) {
       const reg = state.regMap[pred.register];
-      liveRegisterBadge.textContent = `${reg.zh_name} · ${Math.round(pred.confidence * 100)}%`;
+      liveRegisterBadge.textContent = `${regLabel(pred.register)} · ${Math.round(pred.confidence * 100)}%`;
       liveRegisterBadge.style.background = reg.color;
       liveRegisterBadge.classList.remove("muted-badge");
       livePitchEl.textContent = `${frame.note} · ${frame.f0_hz.toFixed(1)} Hz`;
     } else {
-      liveRegisterBadge.textContent = "无声 / 气口";
+      liveRegisterBadge.textContent = t("transport.unvoiced");
       liveRegisterBadge.style.background = "";
       liveRegisterBadge.classList.add("muted-badge");
       livePitchEl.textContent = "—";
@@ -852,39 +1013,44 @@
     state.meta.registers.forEach((reg) => {
       const pct = dist[reg.id] || 0;
       if (pct <= 0) return;
+      const name = regLabel(reg.id);
       const seg = document.createElement("div");
       seg.style.width = `${pct}%`;
       seg.style.background = reg.color;
-      seg.title = `${reg.zh_name}: ${pct}%`;
+      seg.title = `${name}: ${pct}%`;
       distBarEl.appendChild(seg);
 
       const lbl = document.createElement("span");
-      lbl.innerHTML = `<strong style="color:${reg.color}">${reg.zh_name}</strong> ${pct}%`;
+      lbl.innerHTML = `<strong style="color:${reg.color}">${name}</strong> ${pct}%`;
       distLabelsEl.appendChild(lbl);
     });
   }
 
   function renderSegmentTable() {
     segBodyEl.innerHTML = "";
-    if (!state.analysis || state.analysis.segments.length === 0) {
-      segBodyEl.innerHTML = `<tr><td colspan="12" class="empty-cell">未检测到有效发声片段。</td></tr>`;
+    if (!state.analysis) {
+      segBodyEl.innerHTML = `<tr><td colspan="12" class="empty-cell">${t("segments.emptyInitial")}</td></tr>`;
+      return;
+    }
+    if (state.analysis.segments.length === 0) {
+      segBodyEl.innerHTML = `<tr><td colspan="12" class="empty-cell">${t("segments.emptyNone")}</td></tr>`;
       return;
     }
 
     const frag = document.createDocumentFragment();
     state.analysis.segments.forEach((seg, i) => {
       const reg = state.regMap[seg.register];
-      const em = EDGE_LEVEL_META[seg.edge_level] || EDGE_LEVEL_META.L3;
-      const lm = LARYNX_META[seg.larynx_level] || LARYNX_META.NEUTRAL;
-      const tm = TWANG_META[seg.twang_level] || TWANG_META.NONE;
-      const sm = TENSION_META[seg.tension_level] || TENSION_META.BALANCED;
+      const em = getEdgeMeta(seg.edge_level);
+      const lm = getLarynxMeta(seg.larynx_level);
+      const tm = getTwangMeta(seg.twang_level);
+      const sm = getTensionMeta(seg.tension_level);
       const lPct = Math.round(seg.avg_larynx_height * 100);
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td>${i + 1}</td>
         <td>${seg.start_s.toFixed(2)}s – ${seg.end_s.toFixed(2)}s</td>
         <td>${seg.duration_s.toFixed(2)}s</td>
-        <td><span class="pill" style="background:${reg.color}">${reg.zh_name}</span></td>
+        <td><span class="pill" style="background:${reg.color}">${regLabel(seg.register)}</span></td>
         <td>${Math.round(seg.confidence * 100)}%</td>
         <td>${seg.avg_note} (${seg.avg_f0_hz} Hz)</td>
         <td>${Math.round(seg.avg_weight * 100)}%</td>
@@ -936,7 +1102,7 @@
       ctx.fillStyle = "#64748b";
       ctx.font = "13px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("拖入音频文件到这里，或点击右上角「加载 6 声区测试音」", w / 2, h / 2);
+      ctx.fillText(t("timeline.emptyCanvas"), w / 2, h / 2);
       return;
     }
 
@@ -983,7 +1149,7 @@
         ctx.fillStyle = reg.color;
         ctx.font = "600 11px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(reg.zh_name, (x1 + x2) / 2, padT + 15);
+        ctx.fillText(regLabel(seg.register), (x1 + x2) / 2, padT + 15);
       }
     }
 
@@ -1162,11 +1328,11 @@
       drawSeries((i) => preds[i].edge_degree, 0, 1, "#06b6d4");
     } else if (state.featureMode === "edge") {
       const zones = [
-        { lo: 0.0, hi: 0.25, label: "L1 全声带", color: "#ef4444" },
-        { lo: 0.25, hi: 0.45, label: "L2 轻边缘", color: "#f97316" },
-        { lo: 0.45, hi: 0.65, label: "L3 中边缘", color: "#eab308" },
-        { lo: 0.65, hi: 0.82, label: "L4 高边缘", color: "#14b8a6" },
-        { lo: 0.82, hi: 1.0, label: "L5 极致边缘", color: "#06b6d4" },
+        { lo: 0.0, hi: 0.25, label: t("edge.L1.short"), color: "#ef4444" },
+        { lo: 0.25, hi: 0.45, label: t("edge.L2.short"), color: "#f97316" },
+        { lo: 0.45, hi: 0.65, label: t("edge.L3.short"), color: "#eab308" },
+        { lo: 0.65, hi: 0.82, label: t("edge.L4.short"), color: "#14b8a6" },
+        { lo: 0.82, hi: 1.0, label: t("edge.L5.short"), color: "#06b6d4" },
       ];
       zones.forEach((z) => {
         const yTop = padT + (1 - z.hi) * plotH;
@@ -1198,7 +1364,7 @@
       ctx.lineTo(w - padR, midY);
       ctx.stroke();
       ctx.restore();
-      drawYLabels("0%/低", "50%/中", "100%/高");
+      drawYLabels(t("timeline.physLow"), t("timeline.physMid"), t("timeline.physHigh"));
       drawSeries((i) => (preds[i].larynx_height !== null ? (preds[i].larynx_height + 1) / 2 : null), 0, 1, "#38bdf8");
       drawSeries((i) => preds[i].twang_degree, 0, 1, "#f59e0b");
       drawSeries((i) => preds[i].tension_degree, 0, 1, "#ef4444");
@@ -1292,18 +1458,18 @@
     ctx.fillStyle = "#475569";
     ctx.font = "10.5px sans-serif";
     ctx.textAlign = "left";
-    ctx.fillText("胸声 / 强混", padL + 6, padT + 14);
-    ctx.fillText("头声 / 弱混", padL + 6, padT + plotH - 6);
+    ctx.fillText(t("xy.quadChest"), padL + 6, padT + 14);
+    ctx.fillText(t("xy.quadHead"), padL + 6, padT + plotH - 6);
     ctx.textAlign = "right";
-    ctx.fillText("假声 (气声高)", padL + plotW - 6, padT + plotH - 6);
+    ctx.fillText(t("xy.quadFalsetto"), padL + plotW - 6, padT + plotH - 6);
 
     ctx.fillStyle = "#94a3b8";
     ctx.textAlign = "center";
-    ctx.fillText("气声度 Breathiness →", padL + plotW / 2, h - 7);
+    ctx.fillText(t("xy.axisX"), padL + plotW / 2, h - 7);
     ctx.save();
     ctx.translate(12, padT + plotH / 2);
     ctx.rotate(-Math.PI / 2);
-    ctx.fillText("闭合/厚重度 Weight →", 0, 0);
+    ctx.fillText(t("xy.axisY"), 0, 0);
     ctx.restore();
 
     if (!state.analysis) return;
@@ -1494,19 +1660,19 @@
 
   audioEl.addEventListener("play", () => {
     state.isPlaying = true;
-    playBtn.textContent = "❚❚ 暂停";
+    playBtn.textContent = t("transport.pause");
     state.rafId = requestAnimationFrame(animationLoop);
   });
 
   audioEl.addEventListener("pause", () => {
     state.isPlaying = false;
-    playBtn.textContent = "▶ 播放";
+    playBtn.textContent = t("transport.play");
     if (state.rafId) cancelAnimationFrame(state.rafId);
   });
 
   audioEl.addEventListener("ended", () => {
     state.isPlaying = false;
-    playBtn.textContent = "▶ 播放";
+    playBtn.textContent = t("transport.play");
     clearSegmentPlaybackHighlight();
     if (state.rafId) cancelAnimationFrame(state.rafId);
   });
@@ -1525,46 +1691,49 @@
     }
   });
 
-  // Feature tabs with color-swatch legends
-  const TAB_LEGENDS = {
-    axes: [
-      { color: "#22c55e", label: "闭合/厚重度 (Weight)" },
-      { color: "#a855f7", label: "气声度 (Breathiness)" },
-      { color: "#06b6d4", label: "边缘化程度 (Edge)" },
-      { color: "rgba(148,163,184,0.45)", label: "波形包络" },
-    ],
-    edge: [
-      { color: "#22d3ee", label: "边缘化曲线" },
-      { color: "rgba(168,85,247,0.7)", label: "气声参考" },
-      { color: "#ef4444", label: "L1" },
-      { color: "#f97316", label: "L2" },
-      { color: "#eab308", label: "L3" },
-      { color: "#14b8a6", label: "L4" },
-      { color: "#06b6d4", label: "L5" },
-    ],
-    phys: [
-      { color: "#38bdf8", label: "喉位高低 (虚线=中立)" },
-      { color: "#f59e0b", label: "咽音 Twang" },
-      { color: "#ef4444", label: "声带张力" },
-    ],
-    gate: [
-      { color: "#10b981", label: "门限增益包络 (Gate A/H/R)" },
-      { color: "#38bdf8", label: "信号电平 RMS (dBFS)" },
-      { color: "#f59e0b", label: "开/关门限阈值" },
-    ],
-    tilt: [
-      { color: "#f97316", label: "H1–H2 (dB)" },
-      { color: "#38bdf8", label: "H1–A3 (dB)" },
-      { color: "#eab308", label: "-Slope (dB/oct)" },
-    ],
-    noise: [
-      { color: "#38bdf8", label: "HNR (dB)" },
-      { color: "#f43f5e", label: "CPP (dB)" },
-    ],
-  };
+  // Feature tabs with localized color-swatch legends
+  function getTabLegends(mode) {
+    const map = {
+      axes: [
+        { color: "#22c55e", label: t("timeline.legendWeight") },
+        { color: "#a855f7", label: t("timeline.legendBreath") },
+        { color: "#06b6d4", label: t("timeline.legendEdge") },
+      ],
+      edge: [
+        { color: "#22d3ee", label: t("timeline.legendEdgeMain") },
+        { color: "rgba(168,85,247,0.7)", label: t("timeline.legendAiry") },
+        { color: "#ef4444", label: "L1" },
+        { color: "#f97316", label: "L2" },
+        { color: "#eab308", label: "L3" },
+        { color: "#14b8a6", label: "L4" },
+        { color: "#06b6d4", label: "L5" },
+      ],
+      phys: [
+        { color: "#38bdf8", label: t("timeline.legendLarynx") },
+        { color: "#f59e0b", label: t("timeline.legendTwang") },
+        { color: "#ef4444", label: t("timeline.legendTension") },
+      ],
+      gate: [
+        { color: "#10b981", label: t("timeline.legendGateGain") },
+        { color: "#38bdf8", label: t("timeline.legendRms") },
+        { color: "#f59e0b", label: t("timeline.legendGateOpen") },
+        { color: "#f97316", label: t("timeline.legendGateClose") },
+      ],
+      tilt: [
+        { color: "#f97316", label: "H1–H2 (dB)" },
+        { color: "#38bdf8", label: "H1–A3 (dB)" },
+        { color: "#eab308", label: t("timeline.legendSlope") },
+      ],
+      noise: [
+        { color: "#38bdf8", label: "HNR (dB)" },
+        { color: "#f43f5e", label: "CPP (dB)" },
+      ],
+    };
+    return map[mode] || [];
+  }
 
   function renderFeatureLegend(mode) {
-    const items = TAB_LEGENDS[mode] || [];
+    const items = getTabLegends(mode);
     featureLegendEl.innerHTML = items
       .map(
         (it) =>
@@ -1646,12 +1815,12 @@
     }
   });
 
-  async function runReprocess(stageText, doneText) {
+  async function runReprocess(stageKey, doneKey) {
     if (!state.sessionId) return;
     const startMs = performance.now();
     setStatus("");
     setBusy(true);
-    showProgress(3, stageText, startMs);
+    showProgress(3, t(stageKey), startMs);
     try {
       const res = await fetch(`/api/sessions/${state.sessionId}/reprocess`, {
         method: "POST",
@@ -1661,17 +1830,18 @@
           denoise: getCurrentDenoiseConfig(),
           params: getCurrentParams(),
           auto_calibrate: autoCalToggle.checked,
+          locale: i18n.getLocale(),
         }),
       });
       const startData = await res.json();
-      if (!res.ok) throw new Error(startData.detail || "重新处理失败");
+      if (!res.ok) throw new Error(startData.detail || t("status.jobFailed"));
       const payload = await pollJobUntilDone(startData.job_id, startMs, 5);
-      showProgress(100, "更新图表与音频...", startMs);
+      showProgress(100, t("progress.updating"), startMs);
       applySessionPayload(payload);
       const sec = ((performance.now() - startMs) / 1000).toFixed(1);
-      setStatus(`${doneText}（耗时 ${sec}s），可点击播放栏「最终处理 / 分离人声 / 原曲」对比听感。`);
+      setStatus(t(doneKey, { sec }));
     } catch (err) {
-      setStatus(`重新处理出错: ${err.message}`, true);
+      setStatus(t("status.reprocessFailed", { error: err.message }), true);
     } finally {
       setBusy(false);
       hideProgress();
@@ -1679,11 +1849,11 @@
   }
 
   applySepBtn.addEventListener("click", () =>
-    runReprocess("正在执行 AI 人声分离并重新分析...", "AI 人声分离与声区分析已完成")
+    runReprocess("progress.reprocessSep", "status.reprocessSepDone")
   );
 
   applyDenoiseBtn.addEventListener("click", () =>
-    runReprocess("应用新的降噪与 A/H/R 门限参数...", "降噪/门限已重新应用")
+    runReprocess("progress.reprocessDenoise", "status.reprocessDenoiseDone")
   );
 
   // Sliders
@@ -1796,15 +1966,15 @@
         state.recStream = stream;
         state.recProcessor = processor;
         state.recording = true;
-        recordBtn.textContent = "■ 停止并分析";
+        recordBtn.textContent = t("toolbar.stopRecord");
         recordBtn.classList.add("recording");
-        setStatus("正在录音... 唱完后点击「停止并分析」。");
+        setStatus(t("status.recording"));
       } catch (err) {
-        setStatus(`无法访问麦克风: ${err.message}`, true);
+        setStatus(t("status.micError", { error: err.message }), true);
       }
     } else {
       state.recording = false;
-      recordBtn.textContent = "● 麦克风录音";
+      recordBtn.textContent = t("toolbar.record");
       recordBtn.classList.remove("recording");
       state.recProcessor?.disconnect();
       state.recStream?.getTracks().forEach((t) => t.stop());
@@ -1858,13 +2028,13 @@
     const seg = segs[idx - 1];
     const reg = state.regMap[seg.register];
     const color = reg ? reg.color : "#3b82f6";
-    const regName = reg ? reg.zh_name : seg.register;
+    const rName = regLabel(seg.register);
     const range = `${seg.start_s.toFixed(2)}s–${seg.end_s.toFixed(2)}s`;
     return (
       `<button type="button" class="seg-link" data-seg-idx="${idx}" ` +
       `style="--seg-color:${color}" ` +
-      `title="点击播放第 ${idx} 段 (${range} · ${regName} · ${seg.avg_note})">` +
-      `▶ Seg #${idx} · ${regName} (${seg.avg_note})</button>`
+      `title="${escapeHtml(t("diagnosis.segPlayTitle", { idx, range, reg: rName, note: seg.avg_note }))}">` +
+      `▶ Seg #${idx} · ${rName} (${seg.avg_note})</button>`
     );
   }
 
@@ -2029,8 +2199,12 @@
     const totalChars = sys.length + inp.length;
     diagSystemPromptPre.textContent = sys;
     diagUserPromptPre.textContent = inp;
-    diagPromptMetaEl.textContent =
-      `model=${debugPrompt.model} · temp=${debugPrompt.temperature} · store=${debugPrompt.store} · 共 ${totalChars.toLocaleString()} 字符`;
+    diagPromptMetaEl.textContent = t("diagnosis.promptMeta", {
+      model: debugPrompt.model,
+      temp: debugPrompt.temperature,
+      store: debugPrompt.store,
+      chars: totalChars.toLocaleString(),
+    });
     diagPromptDebugDetails.classList.remove("hidden");
   }
 
@@ -2038,15 +2212,19 @@
     if (!state.sessionId) return;
     const notes = encodeURIComponent(diagNotesInput.value.trim());
     const model = encodeURIComponent(diagModelSelect.value || "gemini-3.5-flash-lite");
+    const loc = encodeURIComponent(i18n.getLocale());
     const res = await fetch(
-      `/api/sessions/${state.sessionId}/diagnosis-context?user_notes=${notes}&model=${model}`
+      `/api/sessions/${state.sessionId}/diagnosis-context?user_notes=${notes}&model=${model}&locale=${loc}`
     );
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "获取上下文失败");
+    if (!res.ok) throw new Error(data.detail || t("status.jobFailed"));
     state.lastDiagContext = data.context;
     const pretty = JSON.stringify(data.context, null, 2);
     diagContextPre.textContent = pretty;
-    diagCtxStatsEl.textContent = `${data.context.segments.length} 个分段 · ${(pretty.length / 1024).toFixed(1)} KB JSON`;
+    diagCtxStatsEl.textContent = t("diagnosis.ctxStats", {
+      count: data.context.segments.length,
+      kb: (pretty.length / 1024).toFixed(1),
+    });
     if (openContext) {
       diagContextDetails.classList.remove("hidden");
       diagContextDetails.open = true;
@@ -2061,7 +2239,7 @@
     try {
       await fetchContextAndDebugPrompt(true, false);
     } catch (err) {
-      setDiagStatus(`加载分段上下文失败: ${err.message}`, true);
+      setDiagStatus(t("diagnosis.ctxLoadError", { error: err.message }), true);
     }
   });
 
@@ -2069,7 +2247,7 @@
     try {
       await fetchContextAndDebugPrompt(false, true);
     } catch (err) {
-      setDiagStatus(`预览 Prompt 失败: ${err.message}`, true);
+      setDiagStatus(t("diagnosis.promptLoadError", { error: err.message }), true);
     }
   });
 
@@ -2078,7 +2256,7 @@
       try {
         await fetchContextAndDebugPrompt(false, true);
       } catch (err) {
-        setDiagStatus(`加载 Prompt 失败: ${err.message}`, true);
+        setDiagStatus(t("diagnosis.promptLoadError", { error: err.message }), true);
       }
     }
   });
@@ -2090,9 +2268,9 @@
       `=== USER INPUT ===\n${state.lastDebugPrompt.input}`;
     try {
       await navigator.clipboard.writeText(fullText);
-      setDiagStatus("已复制完整 Prompt（System + User）到剪贴板。");
+      setDiagStatus(t("diagnosis.copiedPrompt"));
     } catch {
-      setDiagStatus("复制失败，请手动选中复制。", true);
+      setDiagStatus(t("diagnosis.copyFailed"), true);
     }
   });
 
@@ -2100,9 +2278,9 @@
     if (!state.lastDiagContext) return;
     try {
       await navigator.clipboard.writeText(JSON.stringify(state.lastDiagContext, null, 2));
-      setDiagStatus("已复制完整分段上下文 JSON 到剪贴板。");
+      setDiagStatus(t("diagnosis.copiedCtx"));
     } catch {
-      setDiagStatus("复制失败，请手动选中上方 JSON 复制。", true);
+      setDiagStatus(t("diagnosis.copyFailed"), true);
     }
   });
 
@@ -2111,20 +2289,26 @@
     const model = diagModelSelect.value || "gemini-3.5-flash-lite";
     const apiKey = diagApiKeyInput.value.trim() || null;
     const userNotes = diagNotesInput.value.trim();
+    const locale = i18n.getLocale();
 
     const startMs = performance.now();
     diagRunBtn.disabled = true;
-    diagRunBtn.textContent = "⏳ 正在调用 Gemini 诊断...";
-    setDiagStatus(`正在将 ${state.analysis.segments.length} 个分段的详细声学与机能数据发送给 ${model}...`);
+    diagRunBtn.textContent = t("diagnosis.runningBtn");
+    setDiagStatus(
+      t("diagnosis.sending", {
+        count: state.analysis.segments.length,
+        model,
+      })
+    );
 
     try {
       const res = await fetch(`/api/sessions/${state.sessionId}/diagnose`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, api_key: apiKey, user_notes: userNotes }),
+        body: JSON.stringify({ model, api_key: apiKey, user_notes: userNotes, locale }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "诊断生成失败");
+      if (!res.ok) throw new Error(data.detail || t("status.jobFailed"));
 
       state.lastReportMarkdown = data.report_markdown;
       state.lastDiagContext = data.context;
@@ -2134,19 +2318,28 @@
 
       const pretty = JSON.stringify(data.context, null, 2);
       diagContextPre.textContent = pretty;
-      diagCtxStatsEl.textContent = `${data.segment_count} 个分段 · ${(pretty.length / 1024).toFixed(1)} KB JSON`;
+      diagCtxStatsEl.textContent = t("diagnosis.ctxStats", {
+        count: data.segment_count,
+        kb: (pretty.length / 1024).toFixed(1),
+      });
       diagContextDetails.classList.remove("hidden");
       if (data.debug_prompt) {
         renderDebugPrompt(data.debug_prompt);
       }
 
       const sec = ((performance.now() - startMs) / 1000).toFixed(1);
-      setDiagStatus(`✓ 诊断完成（模型：${data.model}，分析 ${data.segment_count} 个分段，耗时 ${sec}s）。点击报告中的蓝色时间戳可直接跳转试听！`);
+      setDiagStatus(
+        t("diagnosis.done", {
+          model: data.model,
+          count: data.segment_count,
+          sec,
+        })
+      );
     } catch (err) {
-      setDiagStatus(`生成诊断失败：${err.message}`, true);
+      setDiagStatus(t("diagnosis.failed", { error: err.message }), true);
     } finally {
       diagRunBtn.disabled = false;
-      diagRunBtn.textContent = "✨ 生成 AI 诊断报告";
+      diagRunBtn.textContent = t("diagnosis.runBtn");
     }
   });
 
@@ -2159,6 +2352,23 @@
     a.download = `${(state.filename || "vocal").replace(/\.[^.]+$/, "")}_diagnosis.md`;
     a.click();
     URL.revokeObjectURL(url);
+  });
+
+  // Language switcher (zh-CN / en-US)
+  document.querySelectorAll("#langSwitch .lang-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const target = btn.dataset.lang;
+      if (!target || target === i18n.getLocale()) return;
+      try {
+        await i18n.setLocale(target);
+      } catch (err) {
+        console.error("[i18n] switch failed:", err);
+      }
+    });
+  });
+
+  i18n.onChange(() => {
+    refreshAllLocalizedViews();
   });
 
   bindTimelineCanvas(pitchCanvas);

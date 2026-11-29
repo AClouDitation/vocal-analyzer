@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+from vocal_analyzer.i18n import t
+
 
 class VocalRegister(StrEnum):
     """Target singing registers / voice qualities."""
@@ -40,43 +42,43 @@ class RegisterInfo:
 REGISTER_INFO: dict[VocalRegister, RegisterInfo] = {
     VocalRegister.CHEST: RegisterInfo(
         register=VocalRegister.CHEST,
-        zh_name="胸声",
-        en_name="Chest Voice",
+        zh_name=t("registers.chest.name", "zh-CN"),
+        en_name=t("registers.chest.name", "en-US"),
         color="#ef4444",
         summary="Thick vocal fold vibration (M1), strong upper harmonics and low spectral tilt.",
     ),
     VocalRegister.STRONG_MIX: RegisterInfo(
         register=VocalRegister.STRONG_MIX,
-        zh_name="强混",
-        en_name="Strong Mix",
+        zh_name=t("registers.strong_mix.name", "zh-CN"),
+        en_name=t("registers.strong_mix.name", "en-US"),
         color="#f97316",
         summary="Chest-dominant mix with firm glottal adduction and high acoustic energy.",
     ),
     VocalRegister.BALANCED_MIX: RegisterInfo(
         register=VocalRegister.BALANCED_MIX,
-        zh_name="平衡混",
-        en_name="Balanced Mix",
+        zh_name=t("registers.balanced_mix.name", "zh-CN"),
+        en_name=t("registers.balanced_mix.name", "en-US"),
         color="#eab308",
         summary="Evenly coordinated chest/head resonance with balanced spectral tilt.",
     ),
     VocalRegister.LIGHT_MIX: RegisterInfo(
         register=VocalRegister.LIGHT_MIX,
-        zh_name="弱混",
-        en_name="Light Mix",
+        zh_name=t("registers.light_mix.name", "zh-CN"),
+        en_name=t("registers.light_mix.name", "en-US"),
         color="#22c55e",
         summary="Head-leaning connected mix with lighter fold mass and gentle adduction.",
     ),
     VocalRegister.HEAD: RegisterInfo(
         register=VocalRegister.HEAD,
-        zh_name="头声",
-        en_name="Head Voice",
+        zh_name=t("registers.head.name", "zh-CN"),
+        en_name=t("registers.head.name", "en-US"),
         color="#3b82f6",
         summary="Connected M2 phonation with clear harmonic structure and minimal breathiness.",
     ),
     VocalRegister.FALSETTO: RegisterInfo(
         register=VocalRegister.FALSETTO,
-        zh_name="假声",
-        en_name="Falsetto",
+        zh_name=t("registers.falsetto.name", "zh-CN"),
+        en_name=t("registers.falsetto.name", "en-US"),
         color="#a855f7",
         summary=(
             "Incomplete glottal closure (M2), breathier airflow, "

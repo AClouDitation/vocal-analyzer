@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
+from vocal_analyzer.i18n import DEFAULT_LOCALE, t
+
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 
@@ -379,6 +381,7 @@ def extract_features(
     audio: np.ndarray,
     config: FeatureConfig | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> list[FrameFeatures]:
     """Extract frame-by-frame acoustic features from mono audio."""
     cfg = config or FeatureConfig()
@@ -423,7 +426,7 @@ def extract_features(
     active_gate_db = max(cfg.silence_dbfs, peak_rms_db + cfg.relative_silence_db)
 
     if progress_cb is not None:
-        progress_cb(0.02, f"提取音高 F0 (0/{n_frames} 帧)...")
+        progress_cb(0.02, t("progress.extractF0", locale, done=0, total=n_frames))
 
     for idx, (frame, rms_db) in enumerate(zip(frames_raw, rms_dbs, strict=True)):
         if rms_db < active_gate_db:
@@ -442,7 +445,7 @@ def extract_features(
             apers.append(aper)
         if progress_cb is not None and (idx % report_step == 0 or idx == n_frames - 1):
             frac = 0.02 + 0.38 * ((idx + 1) / max(1, n_frames))
-            progress_cb(frac, f"提取音高 F0 ({idx + 1}/{n_frames} 帧)...")
+            progress_cb(frac, t("progress.extractF0", locale, done=idx + 1, total=n_frames))
 
     smoothed_f0s = _median_smooth_f0(raw_f0s)
 
@@ -468,7 +471,7 @@ def extract_features(
     ):
         if progress_cb is not None and (i % report_step == 0 or i == n_frames - 1):
             frac = 0.40 + 0.60 * ((i + 1) / max(1, n_frames))
-            progress_cb(frac, f"提取谐波 / HNR / CPP / 共振峰 ({i + 1}/{n_frames} 帧)...")
+            progress_cb(frac, t("progress.extractFeatures", locale, done=i + 1, total=n_frames))
         time_s = (i * cfg.hop_size + cfg.frame_size * 0.5) / cfg.sr
         rms_rel_db = float(np.clip(rms_db - ref_rms_db, -35.0, 6.0))
 

@@ -19,6 +19,7 @@ from vocal_analyzer.classifier import (
 )
 from vocal_analyzer.denoise import DenoiseConfig, DenoiseStats, preprocess_audio
 from vocal_analyzer.features import FeatureConfig, FrameFeatures, extract_features
+from vocal_analyzer.i18n import DEFAULT_LOCALE, t
 from vocal_analyzer.separation import SeparationConfig, SeparationStats, separate_vocals
 
 
@@ -87,6 +88,7 @@ def analyze_samples(
     auto_calibrate: bool = False,
     denoise_config: DenoiseConfig | None = None,
     separation_config: SeparationConfig | None = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> AnalysisResult:
     """Run optional vocal separation, denoise/gate, full DSP extraction, and classification."""
     feat_cfg = feature_config or FeatureConfig(sr=sr)
@@ -105,6 +107,7 @@ def analyze_samples(
             if (sep_cfg.enabled and progress_cb is not None)
             else None
         ),
+        locale=locale,
     )
     vocal_mono, _ = to_mono_resampled(sep_out.audio, sr=sr, target_sr=sr)
     base_offset = 0.36 if sep_cfg.enabled else 0.0
@@ -114,7 +117,7 @@ def analyze_samples(
     if dn_cfg.enabled and progress_cb is not None:
         progress_cb(
             base_offset + 0.03 * rem_scale,
-            "音频降噪与噪声门限滤波 (HPF / Denoise / Gate)...",
+            t("progress.denoiseGate", locale),
         )
     dn_out = preprocess_audio(vocal_mono, sr=sr, config=dn_cfg)
     work_audio = dn_out.audio
@@ -127,11 +130,12 @@ def analyze_samples(
         work_audio,
         feat_cfg,
         progress_cb=_feat_cb if progress_cb else None,
+        locale=locale,
     )
 
     if progress_cb is not None:
-        progress_cb(base_offset + 0.84 * rem_scale, "自动估算个人换声点 P1 / P2 与基准 F3...")
-    calibration = estimate_vocal_calibration(frames, base_params=cls_params)
+        progress_cb(base_offset + 0.84 * rem_scale, t("progress.calibrate", locale))
+    calibration = estimate_vocal_calibration(frames, base_params=cls_params, locale=locale)
     if auto_calibrate and calibration.confidence > 0.0:
         cls_params = ClassifierParams(
             passaggio_1_midi=calibration.passaggio_1_midi,
@@ -151,16 +155,16 @@ def analyze_samples(
         )
 
     if progress_cb is not None:
-        progress_cb(base_offset + 0.89 * rem_scale, "计算 6 声区分类与机能量表...")
+        progress_cb(base_offset + 0.89 * rem_scale, t("progress.classify", locale))
     predictions, segments = classify_frames(frames, cls_params)
     distribution = summarize_distribution(segments)
 
     if progress_cb is not None:
-        progress_cb(base_offset + 0.95 * rem_scale, "生成波形包络与分段汇总...")
+        progress_cb(base_offset + 0.95 * rem_scale, t("progress.waveform", locale))
     peaks = compute_waveform_peaks(work_audio)
 
     if progress_cb is not None:
-        progress_cb(1.0, "预处理完成")
+        progress_cb(1.0, t("progress.done", locale))
 
     return AnalysisResult(
         duration_s=work_audio.size / float(sr),
@@ -187,6 +191,7 @@ def analyze_audio(
     auto_calibrate: bool = False,
     denoise_config: DenoiseConfig | None = None,
     separation_config: SeparationConfig | None = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> AnalysisResult:
     """Load audio from path or bytes and run full vocal register analysis.
 
@@ -200,7 +205,7 @@ def analyze_audio(
 
     if sep_cfg.enabled:
         if progress_cb is not None:
-            progress_cb(0.02, "解码原始音频（保留立体声用于 AI 人声分离）...")
+            progress_cb(0.02, t("progress.decodeNative", locale))
         native_audio, native_sr = load_audio_native(source)
         sep_out = separate_vocals(
             native_audio,
@@ -211,6 +216,7 @@ def analyze_audio(
                 if progress_cb is not None
                 else None
             ),
+            locale=locale,
         )
         audio, sr = to_mono_resampled(sep_out.audio, sr=native_sr, target_sr=TARGET_SR)
 
@@ -226,13 +232,14 @@ def analyze_audio(
             auto_calibrate=auto_calibrate,
             denoise_config=denoise_config,
             separation_config=SeparationConfig(enabled=False),
+            locale=locale,
         )
         result.separation_config = sep_cfg
         result.separation_stats = sep_out.stats
         return result
 
     if progress_cb is not None:
-        progress_cb(0.02, "解码并重采样音频...")
+        progress_cb(0.02, t("progress.decodeResample", locale))
     audio, sr = load_audio(source, target_sr=TARGET_SR)
 
     def _inner_cb_direct(frac: float, stage: str) -> None:
@@ -247,6 +254,7 @@ def analyze_audio(
         auto_calibrate=auto_calibrate,
         denoise_config=denoise_config,
         separation_config=sep_cfg,
+        locale=locale,
     )
 
 

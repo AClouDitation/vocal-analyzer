@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 from vocal_analyzer.features import FrameFeatures, midi_to_note
+from vocal_analyzer.i18n import t
 from vocal_analyzer.registers import VocalRegister
 
 REGISTERS_ORDER: tuple[VocalRegister, ...] = (
@@ -44,48 +45,48 @@ VOICE_PRESETS: dict[str, dict[str, float]] = {
 EDGE_SCALE_LEVELS: tuple[dict[str, object], ...] = (
     {
         "id": "L1",
-        "zh_name": "L1 全声带厚振",
-        "en_name": "Full Thick Fold",
+        "zh_name": t("edge.L1.name", "zh-CN"),
+        "en_name": t("edge.L1.name", "en-US"),
         "min_pct": 0,
         "max_pct": 25,
         "color": "#ef4444",
-        "desc": "声带厚重全振动（胸声主导）",
+        "desc": t("edge.L1.desc", "en-US"),
     },
     {
         "id": "L2",
-        "zh_name": "L2 轻度边缘化",
-        "en_name": "Thick-Edge Mix",
+        "zh_name": t("edge.L2.name", "zh-CN"),
+        "en_name": t("edge.L2.name", "en-US"),
         "min_pct": 25,
         "max_pct": 45,
         "color": "#f97316",
-        "desc": "开始去重但保留较强胸声厚度（强混）",
+        "desc": t("edge.L2.desc", "en-US"),
     },
     {
         "id": "L3",
-        "zh_name": "L3 中度边缘化",
-        "en_name": "Balanced Edge",
+        "zh_name": t("edge.L3.name", "zh-CN"),
+        "en_name": t("edge.L3.name", "en-US"),
         "min_pct": 45,
         "max_pct": 65,
         "color": "#eab308",
-        "desc": "声带适度拉薄且闭合均衡（平衡混）",
+        "desc": t("edge.L3.desc", "en-US"),
     },
     {
         "id": "L4",
-        "zh_name": "L4 高度边缘化",
-        "en_name": "Thin Edge",
+        "zh_name": t("edge.L4.name", "zh-CN"),
+        "en_name": t("edge.L4.name", "en-US"),
         "min_pct": 65,
         "max_pct": 82,
         "color": "#14b8a6",
-        "desc": "声带轻薄边缘闭合清晰（弱混/轻混）",
+        "desc": t("edge.L4.desc", "en-US"),
     },
     {
         "id": "L5",
-        "zh_name": "L5 极致边缘化",
-        "en_name": "Pure Edge Core",
+        "zh_name": t("edge.L5.name", "zh-CN"),
+        "en_name": t("edge.L5.name", "en-US"),
         "min_pct": 82,
         "max_pct": 100,
         "color": "#06b6d4",
-        "desc": "高纯净度声带边缘振动（头声/强芯轻机能）",
+        "desc": t("edge.L5.desc", "en-US"),
     },
 )
 
@@ -107,27 +108,77 @@ def classify_edge_level(edge_degree: float, breathiness: float) -> str:
 
 
 LARYNX_SCALE_LEVELS: tuple[dict[str, object], ...] = (
-    {"id": "LOW", "zh_name": "低喉位", "color": "#38bdf8", "desc": "声道拉长、音色深沉醇厚"},
-    {"id": "NEUTRAL", "zh_name": "中立喉位", "color": "#22c55e", "desc": "自然平衡喉位"},
-    {"id": "HIGH", "zh_name": "高喉位", "color": "#f97316", "desc": "声道缩短、偏明亮/偏浅"},
+    {
+        "id": "LOW",
+        "zh_name": t("larynx.LOW.name", "zh-CN"),
+        "en_name": t("larynx.LOW.name", "en-US"),
+        "color": "#38bdf8",
+    },
+    {
+        "id": "NEUTRAL",
+        "zh_name": t("larynx.NEUTRAL.name", "zh-CN"),
+        "en_name": t("larynx.NEUTRAL.name", "en-US"),
+        "color": "#22c55e",
+    },
+    {
+        "id": "HIGH",
+        "zh_name": t("larynx.HIGH.name", "zh-CN"),
+        "en_name": t("larynx.HIGH.name", "en-US"),
+        "color": "#f97316",
+    },
 )
 
 TWANG_SCALE_LEVELS: tuple[dict[str, object], ...] = (
-    {"id": "NONE", "zh_name": "无/极弱咽音", "color": "#64748b", "desc": "柔和暗色，少金属集中"},
-    {"id": "LIGHT", "zh_name": "轻度咽音", "color": "#eab308", "desc": "自然声芯与适度集中"},
-    {"id": "MODERATE", "zh_name": "中度咽音", "color": "#f59e0b", "desc": "明显咽腔集中/穿透力"},
-    {"id": "STRONG", "zh_name": "强咽音 / Twang", "color": "#f97316", "desc": "高金属感与极强聚焦"},
+    {
+        "id": "NONE",
+        "zh_name": t("twang.NONE.name", "zh-CN"),
+        "en_name": t("twang.NONE.name", "en-US"),
+        "color": "#64748b",
+    },
+    {
+        "id": "LIGHT",
+        "zh_name": t("twang.LIGHT.name", "zh-CN"),
+        "en_name": t("twang.LIGHT.name", "en-US"),
+        "color": "#eab308",
+    },
+    {
+        "id": "MODERATE",
+        "zh_name": t("twang.MODERATE.name", "zh-CN"),
+        "en_name": t("twang.MODERATE.name", "en-US"),
+        "color": "#f59e0b",
+    },
+    {
+        "id": "STRONG",
+        "zh_name": t("twang.STRONG.name", "zh-CN"),
+        "en_name": t("twang.STRONG.name", "en-US"),
+        "color": "#f97316",
+    },
 )
 
 TENSION_SCALE_LEVELS: tuple[dict[str, object], ...] = (
-    {"id": "RELAXED", "zh_name": "松弛 / 低张力", "color": "#38bdf8", "desc": "轻柔放松或气声状态"},
-    {"id": "BALANCED", "zh_name": "适中张力", "color": "#22c55e", "desc": "稳定健康的流动发声"},
-    {"id": "FIRM", "zh_name": "较强张力", "color": "#eab308", "desc": "强闭合高能量支撑"},
+    {
+        "id": "RELAXED",
+        "zh_name": t("tension.RELAXED.name", "zh-CN"),
+        "en_name": t("tension.RELAXED.name", "en-US"),
+        "color": "#38bdf8",
+    },
+    {
+        "id": "BALANCED",
+        "zh_name": t("tension.BALANCED.name", "zh-CN"),
+        "en_name": t("tension.BALANCED.name", "en-US"),
+        "color": "#22c55e",
+    },
+    {
+        "id": "FIRM",
+        "zh_name": t("tension.FIRM.name", "zh-CN"),
+        "en_name": t("tension.FIRM.name", "en-US"),
+        "color": "#eab308",
+    },
     {
         "id": "PRESSED",
-        "zh_name": "高张力 / 紧绷",
+        "zh_name": t("tension.PRESSED.name", "zh-CN"),
+        "en_name": t("tension.PRESSED.name", "en-US"),
         "color": "#ef4444",
-        "desc": "闭合偏紧或高喉拉扯预警",
     },
 )
 

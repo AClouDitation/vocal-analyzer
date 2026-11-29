@@ -23,6 +23,8 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from vocal_analyzer.i18n import DEFAULT_LOCALE, normalize_locale, t
+
 logger = logging.getLogger("uvicorn.error")
 
 DEFAULT_SEPARATION_MODEL = "bs_roformer_1297"
@@ -54,37 +56,37 @@ SEPARATION_MODELS: tuple[SeparationModelSpec, ...] = (
     SeparationModelSpec(
         id="bs_roformer_1297",
         filename="model_bs_roformer_ep_317_sdr_12.9755.ckpt",
-        label="BS-RoFormer 1297 (旗舰人声分离 · 默认)",
+        label="BS-RoFormer 1297 (Flagship Vocals · Default)",
         arch="MDXC / BS-RoFormer",
-        description="SDR 12.97 旗舰模型，人声/伴奏分离最干净，适合带钢琴或完整编曲的歌曲。",
+        description="SDR 12.97 flagship vocal separator; cleanest isolation from piano or mixes.",
     ),
     SeparationModelSpec(
         id="mel_roformer_1143",
         filename="model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt",
-        label="Mel-Band RoFormer 1143 (自然音色 · 低伪影)",
+        label="Mel-Band RoFormer 1143 (Natural Timbre)",
         arch="MDXC / Mel-RoFormer",
-        description="Mel 频带 RoFormer，对高频泛音与气声质感保留最自然，减少金属感伪影。",
+        description="Mel-scale RoFormer preserving upper harmonics and breath timbre cleanly.",
     ),
     SeparationModelSpec(
         id="mel_roformer_karaoke",
         filename="mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
-        label="Mel-Band RoFormer Karaoke (去和声 · 纯主唱)",
+        label="Mel-Band RoFormer Karaoke (Lead Vocal Only)",
         arch="MDXC / Mel-RoFormer Karaoke",
-        description="专为提取纯主唱训练，可同时剥离伴奏与背景和声/合唱。",
+        description="Trained for lead vocal extraction, stripping instruments and harmonies.",
     ),
     SeparationModelSpec(
         id="mdx_voc_ft",
         filename="UVR-MDX-NET-Voc_FT.onnx",
-        label="UVR-MDX-NET Voc FT (轻量 ONNX · 极速)",
+        label="UVR-MDX-NET Voc FT (Lightweight ONNX · Fast)",
         arch="MDX-Net ONNX",
-        description="轻量级 ONNX 人声分离模型，下载体积小、推理快，GPU/CPU 均适用。",
+        description="Compact, fast ONNX separator suitable for quick GPU or CPU inference.",
     ),
     SeparationModelSpec(
         id="htdemucs_ft",
         filename="htdemucs_ft.yaml",
-        label="HTDemucs v4 Fine-Tuned (Meta 混合架构)",
+        label="HTDemucs v4 Fine-Tuned (Meta Hybrid)",
         arch="Demucs v4",
-        description="Meta 经典 4 轨混合 Transformer 模型，在复杂稠密编曲中稳定性高。",
+        description="Meta 4-stem hybrid Transformer model with strong stability on dense mixes.",
     ),
 )
 
@@ -105,7 +107,7 @@ def resolve_model_spec(model_id_or_filename: str) -> SeparationModelSpec:
             filename=key,
             label=f"Custom ({key})",
             arch="Custom",
-            description="用户指定的 audio-separator 模型文件。",
+            description="User-specified audio-separator model file.",
         )
     return SEPARATION_MODEL_MAP[DEFAULT_SEPARATION_MODEL]
 
@@ -199,7 +201,7 @@ def _is_model_cached(model_dir: Path, filename: str) -> bool:
     return any(model_dir.glob(f"{stem}*"))
 
 
-def detect_compute_device() -> dict[str, object]:
+def detect_compute_device(locale: str = DEFAULT_LOCALE) -> dict[str, object]:
     """Detect whether PyTorch CUDA GPU acceleration is available."""
     try:
         import torch
@@ -227,7 +229,7 @@ def detect_compute_device() -> dict[str, object]:
         }
     except Exception:
         return {
-            "device": "CPU (PyTorch 未安装)",
+            "device": t("separation.deviceNoTorch", locale),
             "cuda_available": False,
             "gpu_name": None,
             "torch_version": None,
@@ -244,10 +246,21 @@ def is_separator_available() -> bool:
         return False
 
 
-def get_separation_runtime_info() -> dict[str, object]:
+def get_separation_runtime_info(locale: str = DEFAULT_LOCALE) -> dict[str, object]:
     """Summary of available models, local cache state, and compute device for UI/CLI."""
+    canonical = normalize_locale(locale)
     model_dir = get_model_cache_dir()
-    dev = detect_compute_device()
+    dev = detect_compute_device(canonical)
+    localized_models = []
+    for m in SEPARATION_MODELS:
+        d = m.to_dict(cached=_is_model_cached(model_dir, m.filename))
+        lbl = t(f"separation.models.{m.id}.label", canonical)
+        desc = t(f"separation.models.{m.id}.desc", canonical)
+        if not lbl.startswith("separation.models."):
+            d["label"] = lbl
+        if not desc.startswith("separation.models."):
+            d["description"] = desc
+        localized_models.append(d)
     return {
         "available": is_separator_available(),
         "default_model": DEFAULT_SEPARATION_MODEL,
@@ -255,9 +268,7 @@ def get_separation_runtime_info() -> dict[str, object]:
         "cuda_available": dev["cuda_available"],
         "gpu_name": dev["gpu_name"],
         "model_dir": str(model_dir),
-        "models": [
-            m.to_dict(cached=_is_model_cached(model_dir, m.filename)) for m in SEPARATION_MODELS
-        ],
+        "models": localized_models,
     }
 
 
@@ -301,9 +312,7 @@ def _get_or_load_separator(
     try:
         from audio_separator.separator import Separator
     except ImportError as exc:
-        raise RuntimeError(
-            "未安装 audio-separator，无法执行 AI 人声分离。请先运行 `uv sync` 安装依赖。"
-        ) from exc
+        raise RuntimeError(t("separation.errMissingLib", DEFAULT_LOCALE)) from exc
 
     model_dir = get_model_cache_dir()
     key = (model_filename, bool(use_autocast))
@@ -344,11 +353,17 @@ def _pick_vocal_output_file(output_files: list[str], output_dir: Path) -> Path:
     if not resolved:
         resolved = sorted(output_dir.glob("*.wav"))
     if not resolved:
-        raise RuntimeError("人声分离模型未输出任何音频文件。")
+        raise RuntimeError(t("separation.errNoOutput", DEFAULT_LOCALE))
     for p in resolved:
         if "vocal" in p.name.lower():
             return p
     return resolved[0]
+
+
+def _localized_model_label(spec: SeparationModelSpec, locale: str) -> str:
+    key = f"separation.models.{spec.id}.label"
+    val = t(key, locale)
+    return val if val != key else spec.label
 
 
 def _run_audio_separator_backend(
@@ -357,10 +372,12 @@ def _run_audio_separator_backend(
     spec: SeparationModelSpec,
     use_autocast: bool,
     progress_cb: Callable[[float, str], None] | None = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> np.ndarray:
     """Execute audio-separator on an in-memory float32 array via a temporary WAV."""
     model_dir = get_model_cache_dir()
     already_cached = _is_model_cached(model_dir, spec.filename)
+    model_lbl = _localized_model_label(spec, locale)
 
     with _SEP_LOCK, tempfile.TemporaryDirectory(prefix="vocal_sep_") as tmp:
         tmp_dir = Path(tmp)
@@ -373,9 +390,9 @@ def _run_audio_separator_backend(
 
         if progress_cb is not None:
             if already_cached:
-                progress_cb(0.15, f"加载人声分离模型 ({spec.label})...")
+                progress_cb(0.15, t("progress.loadSepModel", locale, model=model_lbl))
             else:
-                progress_cb(0.10, f"首次下载并加载分离模型 ({spec.filename})...")
+                progress_cb(0.10, t("progress.downloadSepModel", locale, filename=spec.filename))
 
         sep = _get_or_load_separator(
             spec.filename,
@@ -385,14 +402,14 @@ def _run_audio_separator_backend(
         )
 
         if progress_cb is not None:
-            progress_cb(0.45, f"AI 正在分离纯净人声 ({spec.label})...")
+            progress_cb(0.45, t("progress.separating", locale, model=model_lbl))
 
         output_files = sep.separate(str(in_wav))
         vocal_path = _pick_vocal_output_file(list(output_files), out_dir)
         vocal_data, out_sr = sf.read(vocal_path, dtype="float32", always_2d=True)
 
         if progress_cb is not None:
-            progress_cb(0.95, "人声轨分离完成，正在对齐采样率...")
+            progress_cb(0.95, t("progress.alignSr", locale))
 
         # Match input channel layout and sample rate cleanly
         if out_sr != sr:
@@ -424,14 +441,17 @@ def separate_vocals(
         np.ndarray,
     ]
     | None = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> SeparationOutput:
     """Separate clean vocals from ``audio`` (mono ``(N,)`` or stereo ``(N, C)``).
 
     When ``config.enabled`` is False, returns a copy of the input audio immediately
     with zero model loading overhead.
     """
+    canonical = normalize_locale(locale)
     cfg = config or SeparationConfig(enabled=False)
     spec = resolve_model_spec(cfg.model)
+    model_lbl = _localized_model_label(spec, canonical)
     channels = int(audio.shape[1]) if audio.ndim == 2 else 1
 
     if not cfg.enabled or audio.size == 0:
@@ -442,7 +462,7 @@ def separate_vocals(
                 enabled=False,
                 model_id=spec.id,
                 model_filename=spec.filename,
-                model_label=spec.label,
+                model_label=model_lbl,
                 device="bypass",
                 elapsed_s=0.0,
                 vocal_rms_db=_rms_db(audio),
@@ -453,9 +473,8 @@ def separate_vocals(
         )
 
     t0 = time.perf_counter()
-    dev_info = detect_compute_device()
+    dev_info = detect_compute_device(canonical)
     use_autocast = bool(cfg.use_autocast and dev_info["cuda_available"])
-    runner = backend_fn or _run_audio_separator_backend
 
     logger.info(
         "[separation] starting model=%s (%s) device=%s sr=%d ch=%d dur=%.2fs",
@@ -467,7 +486,12 @@ def separate_vocals(
         audio.shape[0] / float(sr),
     )
 
-    vocal_audio = runner(audio, sr, spec, use_autocast, progress_cb)
+    if backend_fn is not None:
+        vocal_audio = backend_fn(audio, sr, spec, use_autocast, progress_cb)
+    else:
+        vocal_audio = _run_audio_separator_backend(
+            audio, sr, spec, use_autocast, progress_cb, locale=canonical
+        )
     elapsed = round(time.perf_counter() - t0, 2)
 
     # Estimate fraction of original mix energy removed (accompaniment / reverb / bleed)
@@ -489,7 +513,7 @@ def separate_vocals(
             enabled=True,
             model_id=spec.id,
             model_filename=spec.filename,
-            model_label=spec.label,
+            model_label=model_lbl,
             device=str(dev_info["device"]),
             elapsed_s=elapsed,
             vocal_rms_db=_rms_db(vocal_audio),

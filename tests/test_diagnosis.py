@@ -148,7 +148,7 @@ def test_debug_flag_exposes_full_prompt_in_api_and_cli() -> None:
     assert ctx_res.status_code == 200
     ctx_body = ctx_res.json()
     assert "debug_prompt" in ctx_body
-    assert "声乐教练" in ctx_body["debug_prompt"]["system_instruction"]
+    assert "vocal coach" in ctx_body["debug_prompt"]["system_instruction"]
     assert "debug_check" in ctx_body["debug_prompt"]["input"]
 
     mock_interaction = MagicMock()
@@ -166,6 +166,6 @@ def test_debug_flag_exposes_full_prompt_in_api_and_cli() -> None:
     assert "debug_prompt" in body
     assert body["debug_prompt"]["model"] == "gemini-4-neon"
     assert "debug_check" in body["debug_prompt"]["input"]
-    assert "声乐教练" in body["debug_prompt"]["system_instruction"]
+    assert "vocal coach" in body["debug_prompt"]["system_instruction"]
     assert "[Seg #N]" in body["debug_prompt"]["system_instruction"]
-    assert "禁止使用任何 LaTeX" in body["debug_prompt"]["system_instruction"]
+    assert "Do NOT use LaTeX" in body["debug_prompt"]["system_instruction"]

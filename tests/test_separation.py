@@ -58,7 +58,7 @@ def test_separate_vocals_and_pipeline_with_mock_backend(monkeypatch) -> None:
 
     called_models: list[str] = []
 
-    def _fake_backend(audio, sample_rate, spec, use_autocast, progress_cb):
+    def _fake_backend(audio, sample_rate, spec, use_autocast, progress_cb, **_kwargs):
         called_models.append(spec.id)
         if progress_cb is not None:
             progress_cb(0.5, f"mock separating {spec.id}")
@@ -100,7 +100,7 @@ def test_web_api_separation_stem_cache_and_three_way_audio(monkeypatch) -> None:
 
     call_count = 0
 
-    def _fake_backend(audio, sample_rate, spec, use_autocast, progress_cb):
+    def _fake_backend(audio, sample_rate, spec, use_autocast, progress_cb, **_kwargs):
         nonlocal call_count
         call_count += 1
         return (audio * 0.6).astype(np.float32)

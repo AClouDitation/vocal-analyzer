@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated
 
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -38,11 +38,17 @@ from vocal_analyzer.denoise import DenoiseConfig, preprocess_audio
 from vocal_analyzer.diagnosis import (
     DEFAULT_GEMINI_MODEL,
     GEMINI_MODEL_OPTIONS,
-    VOCAL_COACH_SYSTEM_PROMPT,
     build_diagnosis_context,
     build_user_prompt,
     generate_vocal_diagnosis,
+    get_vocal_coach_system_prompt,
     resolve_gemini_api_key,
+)
+from vocal_analyzer.i18n import (
+    DEFAULT_LOCALE,
+    get_locale_bundle,
+    normalize_locale,
+    t,
 )
 from vocal_analyzer.pipeline import AnalysisResult, analyze_samples, reclassify_analysis
 from vocal_analyzer.registers import REGISTER_INFO, VocalRegister
@@ -138,12 +144,14 @@ class ReprocessRequestSchema(BaseModel):
     denoise: DenoiseConfigSchema = Field(default_factory=DenoiseConfigSchema)
     params: ClassifierParamsSchema = Field(default_factory=ClassifierParamsSchema)
     auto_calibrate: bool = True
+    locale: str = Field(default=DEFAULT_LOCALE, max_length=32)
 
 
 class DiagnosisRequestSchema(BaseModel):
     model: str = Field(default=DEFAULT_GEMINI_MODEL, min_length=2, max_length=120)
     api_key: str | None = Field(default=None)
     user_notes: str = Field(default="", max_length=1000)
+    locale: str = Field(default=DEFAULT_LOCALE, max_length=32)
 
 
 @dataclass
@@ -165,7 +173,7 @@ class _JobState:
     job_id: str
     status: str = "running"  # "running" | "done" | "error"
     progress: float = 0.0
-    stage: str = "准备中..."
+    stage: str = "Preparing..."
     error: str | None = None
     result: dict[str, object] | None = None
 
@@ -215,7 +223,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
                 sessions.popitem(last=False)
         return sid
 
-    def _create_job(stage: str = "等待处理...") -> _JobState:
+    def _create_job(stage: str = "Preparing...") -> _JobState:
         job_id = uuid.uuid4().hex[:12]
         job = _JobState(job_id=job_id, status="running", progress=1.0, stage=stage)
         with lock:
@@ -238,12 +246,23 @@ def create_app(debug: bool | None = None) -> FastAPI:
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.get("/api/i18n")
+    async def get_i18n_default(request: Request, lang: str | None = None) -> dict[str, object]:
+        resolved = normalize_locale(lang or request.headers.get("accept-language"))
+        return get_locale_bundle(resolved)
+
+    @app.get("/api/i18n/{locale}")
+    async def get_i18n_locale(locale: str) -> dict[str, object]:
+        return get_locale_bundle(locale)
+
     @app.get("/api/meta")
-    async def get_meta() -> dict[str, object]:
-        sep_runtime = get_separation_runtime_info()
+    async def get_meta(request: Request, lang: str | None = None) -> dict[str, object]:
+        resolved_locale = normalize_locale(lang or request.headers.get("accept-language"))
+        sep_runtime = get_separation_runtime_info(resolved_locale)
         return {
             "version": __version__,
             "debug": debug_enabled,
+            "i18n": get_locale_bundle(resolved_locale),
             "registers": [REGISTER_INFO[r].to_dict() for r in VocalRegister],
             "edge_scale": list(EDGE_SCALE_LEVELS),
             "larynx_scale": list(LARYNX_SCALE_LEVELS),
@@ -293,6 +312,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
         existing_session_id: str | None = None,
         existing_raw_wav: bytes | None = None,
         existing_sep_cache: dict[str, tuple[np.ndarray, SeparationStats, bytes]] | None = None,
+        locale: str = DEFAULT_LOCALE,
     ) -> dict[str, object]:
         raw_wav = existing_raw_wav or audio_to_wav_bytes(raw_audio, sr=sr)
         sep_cache: dict[str, tuple[np.ndarray, SeparationStats, bytes]] = (
@@ -306,7 +326,16 @@ def create_app(debug: bool | None = None) -> FastAPI:
             if cache_key in sep_cache:
                 vocal_mono, sep_stats, vocal_wav = sep_cache[cache_key]
                 if progress_cb is not None:
-                    progress_cb(0.12, f"复用已分离人声轨 ({sep_stats.model_label})...")
+                    lbl_key = f"separation.models.{sep_stats.model_id}.label"
+                    lbl = t(lbl_key, locale)
+                    progress_cb(
+                        0.12,
+                        t(
+                            "progress.reuseSep",
+                            locale,
+                            model=lbl if lbl != lbl_key else sep_stats.model_label,
+                        ),
+                    )
                 after_sep = 0.14
             else:
                 sep_out = separate_vocals(
@@ -318,6 +347,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
                         if progress_cb is not None
                         else None
                     ),
+                    locale=locale,
                 )
                 vocal_mono, _ = to_mono_resampled(sep_out.audio, sr=raw_native_sr, target_sr=sr)
                 vocal_wav = audio_to_wav_bytes(vocal_mono, sr=sr)
@@ -325,7 +355,9 @@ def create_app(debug: bool | None = None) -> FastAPI:
                 sep_cache[cache_key] = (vocal_mono, sep_stats, vocal_wav)
                 after_sep = 0.48
         else:
-            sep_stats = separate_vocals(raw_native_audio, sr=raw_native_sr, config=sep_cfg).stats
+            sep_stats = separate_vocals(
+                raw_native_audio, sr=raw_native_sr, config=sep_cfg, locale=locale
+            ).stats
             vocal_mono = raw_audio
             vocal_wav = raw_wav
             after_sep = 0.04
@@ -334,7 +366,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
         if progress_cb is not None:
             progress_cb(
                 after_sep + 0.04 * rem,
-                "音频降噪与噪声门限滤波 (HPF / Denoise / Gate)...",
+                t("progress.denoiseGate", locale),
             )
         dn_out = preprocess_audio(vocal_mono, sr=sr, config=dn_cfg)
         result = analyze_samples(
@@ -349,6 +381,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
             auto_calibrate=auto_calibrate,
             denoise_config=DenoiseConfig(enabled=False),
             separation_config=SeparationConfig(enabled=False),
+            locale=locale,
         )
         result.separation_config = sep_cfg
         result.separation_stats = sep_stats
@@ -357,7 +390,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
         result.gate_envelope = dn_out.gate_envelope
 
         if progress_cb is not None:
-            progress_cb(0.95, "编码对比播放音频 (Processed / Vocals / Raw WAV)...")
+            progress_cb(0.95, t("progress.encodeAudio", locale))
         proc_wav = audio_to_wav_bytes(dn_out.audio, sr=sr) if dn_cfg.enabled else vocal_wav
         sid = _store_session(
             filename=filename,
@@ -471,13 +504,15 @@ def create_app(debug: bool | None = None) -> FastAPI:
     async def start_demo_job(
         params: ClassifierParamsSchema | None = None,
         auto_calibrate: bool = True,
+        lang: str = DEFAULT_LOCALE,
     ) -> dict[str, object]:
         cls_params = params.to_dataclass() if params is not None else ClassifierParams()
-        job = _create_job("生成 6 声区测试音...")
+        job_locale = normalize_locale(lang)
+        job = _create_job(t("progress.startDemo", job_locale))
 
         def _worker() -> None:
             try:
-                _update_job(job, 6.0, "合成 6 声区测试音频...")
+                _update_job(job, 6.0, t("progress.synthDemo", job_locale))
                 audio, sr = generate_demo_vocal(sr=TARGET_SR)
                 payload = _run_pipeline_and_store(
                     filename="demo_6_registers.wav",
@@ -490,10 +525,11 @@ def create_app(debug: bool | None = None) -> FastAPI:
                     sep_cfg=SeparationConfig(enabled=False),
                     auto_calibrate=auto_calibrate,
                     progress_cb=lambda frac, st: _update_job(job, 8.0 + 90.0 * frac, st),
+                    locale=job_locale,
                 )
                 with lock:
                     job.progress = 100.0
-                    job.stage = "完成"
+                    job.stage = t("progress.done", job_locale)
                     job.status = "done"
                     job.result = payload
             except Exception as exc:
@@ -512,6 +548,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
         separation_json: Annotated[str | None, Form()] = None,
         separate: Annotated[bool | None, Form()] = None,
         auto_calibrate: Annotated[bool, Form()] = True,
+        locale: Annotated[str, Form()] = DEFAULT_LOCALE,
     ) -> dict[str, object]:
         raw = await file.read()
         if not raw:
@@ -535,13 +572,21 @@ def create_app(debug: bool | None = None) -> FastAPI:
                 ) from exc
 
         sep_cfg = _parse_separation_form(separation_json, separate)
+        job_locale = normalize_locale(locale)
 
         filename = file.filename or "recording.wav"
-        job = _create_job("解码并准备音频...")
+        job = _create_job(t("progress.preparing", job_locale))
 
         def _worker() -> None:
             try:
-                _update_job(job, 4.0, "解码原始音频...")
+                _update_job(
+                    job,
+                    4.0,
+                    t(
+                        "progress.decodeNative" if sep_cfg.enabled else "progress.decodeResample",
+                        job_locale,
+                    ),
+                )
                 try:
                     native_audio, native_sr = load_audio_native(raw)
                     audio, sr = to_mono_resampled(native_audio, sr=native_sr, target_sr=TARGET_SR)
@@ -562,10 +607,11 @@ def create_app(debug: bool | None = None) -> FastAPI:
                     sep_cfg=sep_cfg,
                     auto_calibrate=auto_calibrate,
                     progress_cb=lambda frac, st: _update_job(job, 8.0 + 90.0 * frac, st),
+                    locale=job_locale,
                 )
                 with lock:
                     job.progress = 100.0
-                    job.stage = "完成"
+                    job.stage = t("progress.done", job_locale)
                     job.status = "done"
                     job.result = payload
             except Exception as exc:
@@ -585,7 +631,8 @@ def create_app(debug: bool | None = None) -> FastAPI:
         if entry is None:
             raise HTTPException(status_code=404, detail="Session not found or expired.")
 
-        job = _create_job("应用新的人声分离 / 降噪与门限参数...")
+        job_locale = normalize_locale(req.locale)
+        job = _create_job(t("progress.denoiseGate", job_locale))
         dn_cfg = req.denoise.to_dataclass()
         if req.separation is not None:
             sep_cfg = req.separation.to_dataclass()
@@ -618,10 +665,11 @@ def create_app(debug: bool | None = None) -> FastAPI:
                     existing_session_id=session_id,
                     existing_raw_wav=raw_wav,
                     existing_sep_cache=sep_cache,
+                    locale=job_locale,
                 )
                 with lock:
                     job.progress = 100.0
-                    job.stage = "完成"
+                    job.stage = t("progress.done", job_locale)
                     job.status = "done"
                     job.result = payload
             except Exception as exc:
@@ -671,23 +719,27 @@ def create_app(debug: bool | None = None) -> FastAPI:
         session_id: str,
         user_notes: str = "",
         model: str = DEFAULT_GEMINI_MODEL,
+        locale: str = DEFAULT_LOCALE,
     ) -> dict[str, object]:
         entry = sessions.get(session_id)
         if entry is None:
             raise HTTPException(status_code=404, detail="Session not found or expired.")
+        resolved_locale = normalize_locale(locale)
         ctx = build_diagnosis_context(
             entry.result,
             filename=entry.filename,
             user_notes=user_notes,
+            locale=resolved_locale,
         )
         payload: dict[str, object] = {"session_id": session_id, "context": ctx}
         if debug_enabled:
             payload["debug_prompt"] = {
                 "model": model,
+                "locale": resolved_locale,
                 "temperature": 0.4,
                 "store": False,
-                "system_instruction": VOCAL_COACH_SYSTEM_PROMPT,
-                "input": build_user_prompt(ctx),
+                "system_instruction": get_vocal_coach_system_prompt(resolved_locale),
+                "input": build_user_prompt(ctx, locale=resolved_locale),
             }
         return payload
 
@@ -699,6 +751,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
         entry = sessions.get(session_id)
         if entry is None:
             raise HTTPException(status_code=404, detail="Session not found or expired.")
+        resolved_locale = normalize_locale(req.locale)
         try:
             report = await asyncio.to_thread(
                 generate_vocal_diagnosis,
@@ -707,13 +760,14 @@ def create_app(debug: bool | None = None) -> FastAPI:
                 model=req.model,
                 api_key=req.api_key,
                 user_notes=req.user_notes,
+                locale=resolved_locale,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
-                detail=f"Gemini API 调用失败 (model={req.model}): {exc}",
+                detail=f"Gemini API call failed (model={req.model}): {exc}",
             ) from exc
         return report.to_dict(include_debug_prompt=debug_enabled)
 

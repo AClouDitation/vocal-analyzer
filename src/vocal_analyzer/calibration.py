@@ -15,6 +15,8 @@ import numpy as np
 
 from vocal_analyzer.classifier import ClassifierParams, compute_vocal_axes
 from vocal_analyzer.features import FrameFeatures, midi_to_note
+from vocal_analyzer.i18n import DEFAULT_LOCALE, normalize_locale
+from vocal_analyzer.i18n import t as translate
 
 
 @dataclass(slots=True)
@@ -71,8 +73,10 @@ def _estimate_neutral_f3(frames: list[FrameFeatures], fallback_f3: float) -> tup
 def estimate_vocal_calibration(
     frames: list[FrameFeatures],
     base_params: ClassifierParams | None = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> VocalCalibration:
     """Estimate singer-specific P1, P2, and neutral F3 directly from extracted frames."""
+    canonical = normalize_locale(locale)
     ref = base_params or ClassifierParams()
     voiced = [f for f in frames if f.voiced and f.midi is not None]
     n_voiced = len(voiced)
@@ -90,7 +94,7 @@ def estimate_vocal_calibration(
             pitch_low_note=None,
             pitch_high_note=None,
             method="fallback",
-            reason="有效发声帧过少，保持当前默认换声点设置。",
+            reason=translate("calibration.reasonFallback", canonical),
         )
 
     midis = np.array([f.midi for f in voiced if f.midi is not None], dtype=np.float64)
@@ -216,9 +220,13 @@ def estimate_vocal_calibration(
         p1_est = (1.0 - ev_w) * p1_prior + ev_w * p1_obs
         p2_est = (1.0 - ev_w) * p2_prior + ev_w * p2_obs
         method = "transition"
-        reason = (
-            f"检测到 {low_note}–{high_note}（{pitch_span:.1f} 半音）内的厚重→轻混声学过渡"
-            f"（相关系数 r={corr:.2f}），结合 F3={est_f3:.0f} Hz 自动校准。"
+        reason = translate(
+            "calibration.reasonTransition",
+            canonical,
+            low=low_note,
+            high=high_note,
+            span=f"{pitch_span:.1f}",
+            f3=f"{est_f3:.0f}",
         )
     else:
         # Narrow range or single-register clip: use tessitura + F3 vocal tract prior
@@ -228,9 +236,13 @@ def estimate_vocal_calibration(
         c_f3 = 0.25 if has_f3 else 0.05
         confidence = float(np.clip(0.20 + 0.22 * c_span + c_f3, 0.20, 0.58))
         method = "tessitura_formant"
-        reason = (
-            f"音域跨度 {pitch_span:.1f} 半音（{low_note}–{high_note}）未包含完整换声过渡，"
-            f"基于音域分布与共振峰 F3={est_f3:.0f} Hz 估算。"
+        reason = translate(
+            "calibration.reasonTessitura",
+            canonical,
+            low=low_note,
+            high=high_note,
+            span=f"{pitch_span:.1f}",
+            f3=f"{est_f3:.0f}",
         )
 
     p1_final = _round_half(float(np.clip(p1_est, 52.0, p1_upper_guard)))

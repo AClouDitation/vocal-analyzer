@@ -18,6 +18,13 @@ from vocal_analyzer.diagnosis import (
     build_diagnosis_context,
     generate_vocal_diagnosis,
 )
+from vocal_analyzer.i18n import (
+    DEFAULT_LOCALE,
+    SUPPORTED_LOCALES,
+    normalize_locale,
+    resolve_default_locale,
+    t,
+)
 from vocal_analyzer.pipeline import analyze_audio
 from vocal_analyzer.registers import REGISTER_INFO, VocalRegister
 from vocal_analyzer.separation import (
@@ -47,6 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--list-sep-models",
         action="store_true",
         help="List available AI vocal separation models and compute device, then exit.",
+    )
+    parser.add_argument(
+        "--lang",
+        default=None,
+        choices=SUPPORTED_LOCALES,
+        help=f"Display & diagnosis language ({', '.join(SUPPORTED_LOCALES)}; default: en-US).",
     )
 
     subparsers = parser.add_subparsers(dest="command")
@@ -174,26 +187,33 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def format_register_table() -> str:
-    lines = ["Supported vocal registers:"]
+def format_register_table(locale: str = DEFAULT_LOCALE) -> str:
+    canonical = normalize_locale(locale)
+    lines = [t("cli.supportedRegisters", canonical)]
     for register in VocalRegister:
         info = REGISTER_INFO[register]
+        primary = info.en_name if canonical == "en-US" else info.zh_name
+        secondary = info.zh_name if canonical == "en-US" else info.en_name
         lines.append(
-            f"  - {info.register.value:13s} | {info.zh_name} ({info.en_name}): {info.summary}"
+            f"  - {info.register.value:13s} | {primary} ({secondary}): {info.summary}"
         )
     return "\n".join(lines)
 
 
-def format_separation_models_table() -> str:
+def format_separation_models_table(locale: str = DEFAULT_LOCALE) -> str:
+    canonical = normalize_locale(locale)
     info = get_separation_runtime_info()
     lines = [
-        f"Vocal separation runtime: available={info['available']}, device={info['device']}",
-        f"Model cache dir: {info['model_dir']}",
-        "Supported vocal separation models:",
+        t("cli.sepRuntime", canonical, available=info["available"], device=info["device"]),
+        t("cli.sepModelDir", canonical, dir=info["model_dir"]),
+        t("cli.sepModelsHeader", canonical),
     ]
     for m in info["models"]:  # type: ignore[union-attr]
         tag = "[cached]" if m["cached"] else "[auto-download]"
-        lines.append(f"  - {m['id']:22s} | {tag:15s} | {m['label']} ({m['filename']})")
+        label = t(f"separation.models.{m['id']}.label", canonical)
+        if label.startswith("separation.models."):
+            label = str(m["label"])
+        lines.append(f"  - {m['id']:22s} | {tag:15s} | {label} ({m['filename']})")
     return "\n".join(lines)
 
 
@@ -203,10 +223,13 @@ def _cmd_analyze(
     json_out: Path | None,
     denoise_config: DenoiseConfig | None = None,
     separation_config: SeparationConfig | None = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> int:
     if not audio_path.exists():
         raise SystemExit(f"Audio file not found: {audio_path}")
 
+    canonical = normalize_locale(locale)
+    is_en = canonical == "en-US"
     auto_cal = preset == "auto"
     params = ClassifierParams() if auto_cal else ClassifierParams.from_preset(preset)
     result = analyze_audio(
@@ -220,8 +243,11 @@ def _cmd_analyze(
     print(f"File: {audio_path} ({result.duration_s:.2f}s @ {result.sample_rate} Hz)")
     if result.separation_stats is not None and result.separation_stats.enabled:
         sp = result.separation_stats
+        lbl = t(f"separation.models.{sp.model_id}.label", canonical)
+        if lbl.startswith("separation.models."):
+            lbl = sp.model_label
         print(
-            f"Vocal Separation: {sp.model_label} [{sp.device}] in {sp.elapsed_s:.2f}s "
+            f"Vocal Separation: {lbl} [{sp.device}] in {sp.elapsed_s:.2f}s "
             f"(removed {sp.removed_energy_pct:.1f}% non-vocal energy)"
         )
     if result.denoise_stats is not None and result.denoise_stats.enabled:
@@ -243,14 +269,16 @@ def _cmd_analyze(
         pct = result.distribution_pct.get(reg.value, 0.0)
         if pct > 0:
             info = REGISTER_INFO[reg]
-            print(f"  {info.zh_name:4s} ({reg.value:12s}): {pct:5.1f}%")
+            r_lbl = info.en_name if is_en else info.zh_name
+            print(f"  {r_lbl:12s} ({reg.value:12s}): {pct:5.1f}%")
 
     print("\nSegments:")
     for idx, seg in enumerate(result.segments, start=1):
         info = REGISTER_INFO[VocalRegister(seg.register)]
+        r_lbl = info.en_name if is_en else info.zh_name
         print(
             f"  {idx:2d}. {seg.start_s:6.2f}s - {seg.end_s:6.2f}s | "
-            f"{info.zh_name:4s} ({seg.confidence * 100:4.0f}%) | "
+            f"{r_lbl:12s} ({seg.confidence * 100:4.0f}%) | "
             f"{seg.avg_note:3s} ({seg.avg_f0_hz:5.1f} Hz) | "
             f"W {seg.avg_weight * 100:3.0f}% | B {seg.avg_breathiness * 100:3.0f}% | "
             f"Edge {seg.avg_edge_degree * 100:3.0f}%({seg.edge_level}) | "
@@ -275,6 +303,7 @@ def _cmd_diagnose(
     context_only: bool,
     debug: bool = False,
     separation_config: SeparationConfig | None = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> int:
     if not audio_path.exists():
         raise SystemExit(f"Audio file not found: {audio_path}")
@@ -289,7 +318,12 @@ def _cmd_diagnose(
     )
 
     if context_only:
-        ctx = build_diagnosis_context(result, filename=audio_path.name, user_notes=notes)
+        ctx = build_diagnosis_context(
+            result,
+            filename=audio_path.name,
+            user_notes=notes,
+            locale=locale,
+        )
         text = json.dumps(ctx, indent=2, ensure_ascii=False)
         if out is not None:
             out.write_text(text, "utf-8")
@@ -303,6 +337,7 @@ def _cmd_diagnose(
         filename=audio_path.name,
         model=model,
         user_notes=notes,
+        locale=locale,
     )
     if debug:
         print("=== [DEBUG] SYSTEM INSTRUCTION ===")
@@ -321,13 +356,14 @@ def _cmd_diagnose(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    locale = normalize_locale(args.lang) if args.lang else resolve_default_locale()
 
     if args.list_registers:
-        print(format_register_table())
+        print(format_register_table(locale=locale))
         return 0
 
     if args.list_sep_models:
-        print(format_separation_models_table())
+        print(format_separation_models_table(locale=locale))
         return 0
 
     if args.command == "web":
@@ -349,7 +385,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             gate_attack_ms=args.gate_attack,
             gate_release_ms=args.gate_release,
         )
-        return _cmd_analyze(args.audio_path, args.preset, args.json_out, dn_cfg, sep_cfg)
+        return _cmd_analyze(
+            args.audio_path,
+            args.preset,
+            args.json_out,
+            dn_cfg,
+            sep_cfg,
+            locale=locale,
+        )
 
     if args.command == "diagnose":
         sep_cfg = SeparationConfig(enabled=args.separate, model=args.sep_model)
@@ -362,6 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.context_only,
             args.debug,
             sep_cfg,
+            locale=locale,
         )
 
     parser.print_help()
