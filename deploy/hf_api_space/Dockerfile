@@ -36,7 +36,7 @@ RUN pip install --user --no-cache-dir \
     "python-multipart>=0.0.18" \
     "gradio-client>=1.5"
 
-COPY --chown=user:user pyproject.toml README.md ./
+COPY --chown=user:user pyproject.toml README.md LICENSE ./
 COPY --chown=user:user src ./src
 
 # Install vocal-analyzer without pulling heavy GPU dependencies from pyproject.toml.

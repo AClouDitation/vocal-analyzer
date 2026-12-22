@@ -3,7 +3,14 @@ name = "vocal-analyzer"
 version = "0.1.0"
 description = "Analyze vocal recordings to classify singing registers (chest, falsetto, head, light/balanced/strong mix)."
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.11"
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
 dependencies = [
     "audio-separator[gpu]>=0.40",
     "audioread>=3.0",

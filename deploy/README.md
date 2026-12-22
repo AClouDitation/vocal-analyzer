@@ -54,7 +54,7 @@ HF Space #2: vocal-analyzer-separator (Gradio SDK · Free ZeroGPU · NVIDIA GPU)
 3. Push the backend files to the `vocal-analyzer-api` Space repo:
    - Copy `deploy/hf_api_space/Dockerfile` to `Dockerfile` at the Space root
    - Copy `deploy/hf_api_space/README.md` to `README.md` at the Space root
-   - Include `pyproject.toml` and `src/` from this repository
+   - Include `pyproject.toml`, `LICENSE`, and `src/` from this repository
 
    Example using a temporary clone of your HF Space:
 
@@ -62,7 +62,7 @@ HF Space #2: vocal-analyzer-separator (Gradio SDK · Free ZeroGPU · NVIDIA GPU)
    git clone https://huggingface.co/spaces/<your-hf-username>/vocal-analyzer-api /tmp/hf-api
    cp deploy/hf_api_space/Dockerfile /tmp/hf-api/Dockerfile
    cp deploy/hf_api_space/README.md /tmp/hf-api/README.md
-   cp pyproject.toml /tmp/hf-api/pyproject.toml
+   cp pyproject.toml LICENSE /tmp/hf-api/
    cp -r src /tmp/hf-api/src
    cd /tmp/hf-api && git add . && git commit -m "Deploy Vocal Analyzer API" && git push
    ```
