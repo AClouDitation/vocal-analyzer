@@ -28,11 +28,12 @@ HF Space #2: vocal-analyzer-separator (Gradio SDK · Free ZeroGPU · NVIDIA GPU)
    - **SDK**: **Gradio**
    - **Hardware**: **ZeroGPU (Free)** *(note: HF ZeroGPU requires a free HF account, or PRO for higher daily GPU quota)*
    - **Visibility**: Public (recommended so the API Space can call it without extra token setup; private also works if you set `HF_TOKEN`)
-2. Upload or push the 4 files from `deploy/hf_zerogpu_separator/` into the root of that Space:
+2. Upload or push the 5 files from `deploy/hf_zerogpu_separator/` into the root of that Space:
    - `app.py`
    - `requirements.txt`
    - `packages.txt`
    - `README.md`
+   - `LICENSE`
 3. Wait for the Space to build and verify its UI loads and separates a test clip. Note its Space ID, e.g.:
    `AClouDitation/vocal-analyzer-separator`
 

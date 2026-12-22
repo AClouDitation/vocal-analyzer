@@ -53,5 +53,5 @@ uv run ruff check .
 
 ## License
 
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+This project is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)** (`LicenseRef-MITNC-1.0`) — see the [LICENSE](LICENSE) file for details.
 

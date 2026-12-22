@@ -7,7 +7,9 @@ sdk: gradio
 sdk_version: 5.23.3
 app_file: app.py
 suggested_hardware: zero-a10g
-license: mit
+license: other
+license_name: mitnc-1.0
+license_link: LICENSE
 pinned: false
 ---
 

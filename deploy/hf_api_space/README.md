@@ -6,7 +6,9 @@ colorTo: indigo
 sdk: docker
 app_port: 7860
 suggested_hardware: cpu-basic
-license: mit
+license: other
+license_name: mitnc-1.0
+license_link: LICENSE
 pinned: false
 ---
 
