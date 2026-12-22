@@ -315,5 +315,11 @@
   "cli.supportedRegisters": "支持的 6 类声区：",
   "cli.sepRuntime": "AI 人声分离运行环境: available={available}, device={device}",
   "cli.sepModelDir": "模型缓存目录: {dir}",
-  "cli.sepModelsHeader": "支持的人声分离模型："
+  "cli.sepModelsHeader": "支持的人声分离模型：",
+
+  "disclaimer.title": "免责声明与法律提示",
+  "disclaimer.medical": "仅供学习与参考：本工具提供的所有声学指标、声区分类、发声机能估算及 AI 声乐建议均为实验性近似分析，仅用于个人练习与算法调试，不构成医疗、喉科、言语治疗或专业声乐教学建议。如发声过程中出现疲劳、疼痛或声音嘶哑，请立即停止并咨询专业医生。",
+  "disclaimer.copyright": "音频内容与版权责任：您对自己上传、分离及分析的所有音频内容承担全部责任，并确认您拥有处理相关音频的合法权利或授权。请勿在未经授权的情况下上传受版权保护的录音或歌曲。",
+  "disclaimer.liability": "无担保与责任限制：本软件按“现状”（AS IS）提供，不作任何明示或暗示的担保。DSP 算法与第三方 AI 服务（包括 Hugging Face Spaces 及 Google Gemini）可能产生不准确或不完整的结果。在法律允许的最大范围内，作者及运营方不对因使用本应用而导致的任何损伤、损失或索赔承担责任。",
+  "disclaimer.license": "本软件采用 MIT + NO CLAUDE License (MITNC-1.0 · LicenseRef-MITNC-1.0) 协议授权。"
 }

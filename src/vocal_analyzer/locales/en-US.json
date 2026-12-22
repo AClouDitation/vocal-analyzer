@@ -315,5 +315,11 @@
   "cli.supportedRegisters": "Supported vocal registers:",
   "cli.sepRuntime": "Vocal separation runtime: available={available}, device={device}",
   "cli.sepModelDir": "Model cache dir: {dir}",
-  "cli.sepModelsHeader": "Supported vocal separation models:"
+  "cli.sepModelsHeader": "Supported vocal separation models:",
+
+  "disclaimer.title": "Disclaimer & Legal Notice",
+  "disclaimer.medical": "Informational & Educational Use Only: All acoustic metrics, register classifications, physiological estimates, and AI-generated vocal feedback are experimental approximations for self-study and debugging only. They do not constitute medical, laryngological, speech-language pathology, or certified vocal-coaching advice. Stop singing immediately and consult a qualified healthcare professional if you experience vocal fatigue, pain, or hoarseness.",
+  "disclaimer.copyright": "User Content & Copyright: You are solely responsible for all audio recordings you upload, separate, or analyze, and you represent that you own or hold all necessary rights and permissions to process them. Do not upload copyrighted material without authorization.",
+  "disclaimer.liability": "No Warranty & Limitation of Liability: This software is provided \"AS IS\" without warranty of any kind, express or implied. DSP algorithms and third-party AI services (including Hugging Face Spaces and Google Gemini) may produce inaccurate or incomplete outputs. To the maximum extent permitted by law, the authors and operators disclaim all liability for any injury, loss, or claim arising from use of this application.",
+  "disclaimer.license": "Licensed under the MIT + NO CLAUDE License (MITNC-1.0 · LicenseRef-MITNC-1.0)."
 }

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vocal Analyzer · Singing Register Debug Workbench</title>
-  <link rel="stylesheet" href="/static/styles.css?v=18" />
+  <link rel="stylesheet" href="/static/styles.css?v=19" />
 </head>
 <body>
   <header class="topbar">
@@ -511,6 +511,16 @@
       </div>
     </aside>
   </main>
+
+  <footer class="legal-footer" aria-label="Legal Disclaimer">
+    <div class="legal-footer-inner">
+      <div class="legal-footer-title" data-i18n="disclaimer.title">Disclaimer &amp; Legal Notice</div>
+      <p data-i18n="disclaimer.medical">Informational &amp; Educational Use Only: All acoustic metrics, register classifications, physiological estimates, and AI-generated vocal feedback are experimental approximations for self-study and debugging only. They do not constitute medical, laryngological, speech-language pathology, or certified vocal-coaching advice. Stop singing immediately and consult a qualified healthcare professional if you experience vocal fatigue, pain, or hoarseness.</p>
+      <p data-i18n="disclaimer.copyright">User Content &amp; Copyright: You are solely responsible for all audio recordings you upload, separate, or analyze, and you represent that you own or hold all necessary rights and permissions to process them. Do not upload copyrighted material without authorization.</p>
+      <p data-i18n="disclaimer.liability">No Warranty &amp; Limitation of Liability: This software is provided "AS IS" without warranty of any kind, express or implied. DSP algorithms and third-party AI services (including Hugging Face Spaces and Google Gemini) may produce inaccurate or incomplete outputs. To the maximum extent permitted by law, the authors and operators disclaim all liability for any injury, loss, or claim arising from use of this application.</p>
+      <p class="legal-footer-license" data-i18n="disclaimer.license">Licensed under the MIT + NO CLAUDE License (MITNC-1.0 · LicenseRef-MITNC-1.0).</p>
+    </div>
+  </footer>
 
   <audio id="audioPlayer" preload="auto"></audio>
   <script src="/static/config.js?v=18"></script>
