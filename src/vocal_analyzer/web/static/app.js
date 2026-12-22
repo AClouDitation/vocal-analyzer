@@ -1,5 +1,6 @@
 (() => {
   const i18n = window.VocalI18n;
+  const apiUrl = (path) => (window.VocalConfig ? window.VocalConfig.apiUrl(path) : path);
   const t = (key, params) => i18n.t(key, params);
   const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -398,7 +399,7 @@
   async function pollJobUntilDone(jobId, startMs, basePct = 10) {
     const span = 100 - basePct;
     while (true) {
-      const res = await fetch(`/api/jobs/${jobId}`);
+      const res = await fetch(apiUrl(`/api/jobs/${jobId}`));
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.detail || t("status.pollError"));
@@ -584,7 +585,7 @@
 
   async function initMeta() {
     const preferred = i18n.detectPreferredLocale();
-    const res = await fetch(`/api/meta?lang=${encodeURIComponent(preferred)}`);
+    const res = await fetch(apiUrl(`/api/meta?lang=${encodeURIComponent(preferred)}`));
     state.meta = await res.json();
     state.regMap = {};
     if (state.meta.i18n) {
@@ -612,9 +613,9 @@
   function applySessionPayload(payload) {
     state.sessionId = payload.session_id;
     state.filename = payload.filename;
-    state.audioUrlProcessed = payload.audio_url;
-    state.audioUrlVocals = payload.vocals_audio_url || payload.audio_url;
-    state.audioUrlRaw = payload.raw_audio_url || payload.audio_url;
+    state.audioUrlProcessed = apiUrl(payload.audio_url);
+    state.audioUrlVocals = apiUrl(payload.vocals_audio_url || payload.audio_url);
+    state.audioUrlRaw = apiUrl(payload.raw_audio_url || payload.audio_url);
     state.analysis = payload.analysis;
     state.cursorTime = 0;
     state.hoverTime = null;
@@ -748,7 +749,7 @@
     try {
       const autoCal = autoCalToggle.checked ? "true" : "false";
       const lang = encodeURIComponent(i18n.getLocale());
-      const res = await fetch(`/api/jobs/demo?auto_calibrate=${autoCal}&lang=${lang}`, {
+      const res = await fetch(apiUrl(`/api/jobs/demo?auto_calibrate=${autoCal}&lang=${lang}`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(getCurrentParams()),
@@ -806,7 +807,7 @@
     form.append("locale", i18n.getLocale());
 
     try {
-      const { job_id } = await postFormWithUploadProgress("/api/jobs/analyze", form, (frac) => {
+      const { job_id } = await postFormWithUploadProgress(apiUrl("/api/jobs/analyze"), form, (frac) => {
         showProgress(1 + frac * 11, t("progress.uploading", { filename }), startMs);
       });
       const data = await pollJobUntilDone(job_id, startMs, 12);
@@ -835,7 +836,7 @@
     clearTimeout(state.reclassifyTimer);
     state.reclassifyTimer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/sessions/${state.sessionId}/reclassify`, {
+        const res = await fetch(apiUrl(`/api/sessions/${state.sessionId}/reclassify`), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(getCurrentParams()),
@@ -1822,7 +1823,7 @@
     setBusy(true);
     showProgress(3, t(stageKey), startMs);
     try {
-      const res = await fetch(`/api/sessions/${state.sessionId}/reprocess`, {
+      const res = await fetch(apiUrl(`/api/sessions/${state.sessionId}/reprocess`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2214,7 +2215,9 @@
     const model = encodeURIComponent(diagModelSelect.value || "gemini-3.5-flash-lite");
     const loc = encodeURIComponent(i18n.getLocale());
     const res = await fetch(
-      `/api/sessions/${state.sessionId}/diagnosis-context?user_notes=${notes}&model=${model}&locale=${loc}`
+      apiUrl(
+        `/api/sessions/${state.sessionId}/diagnosis-context?user_notes=${notes}&model=${model}&locale=${loc}`
+      )
     );
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || t("status.jobFailed"));
@@ -2302,7 +2305,7 @@
     );
 
     try {
-      const res = await fetch(`/api/sessions/${state.sessionId}/diagnose`, {
+      const res = await fetch(apiUrl(`/api/sessions/${state.sessionId}/diagnose`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model, api_key: apiKey, user_notes: userNotes, locale }),

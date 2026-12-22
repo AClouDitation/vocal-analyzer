@@ -82,7 +82,8 @@
   async function setLocale(locale, persist = true) {
     const target = normalizeLocale(locale);
     if (!cache[target]) {
-      const res = await fetch(`/api/i18n/${encodeURIComponent(target)}`);
+      const apiUrl = (path) => (window.VocalConfig ? window.VocalConfig.apiUrl(path) : path);
+      const res = await fetch(apiUrl(`/api/i18n/${encodeURIComponent(target)}`));
       if (!res.ok) throw new Error(`Failed to load locale: ${target}`);
       const bundle = await res.json();
       applyBundle(bundle);

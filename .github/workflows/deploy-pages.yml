@@ -1,0 +1,80 @@
+name: Deploy Frontend to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "src/vocal_analyzer/web/static/**"
+      - ".github/workflows/deploy-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build static GitHub Pages bundle
+        env:
+          API_BASE: ${{ vars.VOCAL_ANALYZER_API_BASE }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          from pathlib import Path
+
+          src = Path("src/vocal_analyzer/web/static")
+          dist = Path("dist")
+          if dist.exists():
+              shutil.rmtree(dist)
+          (dist / "static").mkdir(parents=True)
+
+          # Copy static assets under dist/static/ and place index.html at dist/index.html
+          for item in src.iterdir():
+              if item.is_file():
+                  shutil.copy2(item, dist / "static" / item.name)
+
+          index_html = (src / "index.html").read_text(encoding="utf-8")
+          # Rewrite absolute /static/ links to relative ./static/ for GitHub Pages subpath hosting
+          index_html = index_html.replace('href="/static/', 'href="./static/')
+          index_html = index_html.replace('src="/static/', 'src="./static/')
+          (dist / "index.html").write_text(index_html, encoding="utf-8")
+
+          # Inject default API_BASE from GitHub Actions repository variable if configured
+          api_base = (os.environ.get("API_BASE") or "").strip().rstrip("/")
+          config_path = dist / "static" / "config.js"
+          config_js = config_path.read_text(encoding="utf-8")
+          prefix = f"window.__VOCAL_ANALYZER_DEFAULT_API_BASE__ = {json.dumps(api_base)};\n"
+          config_path.write_text(prefix + config_js, encoding="utf-8")
+
+          # Prevent Jekyll processing on GitHub Pages
+          (dist / ".nojekyll").write_text("", encoding="utf-8")
+          print(f"Built GitHub Pages dist/ with API_BASE={api_base!r}")
+          PY
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

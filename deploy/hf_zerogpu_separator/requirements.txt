@@ -1,0 +1,6 @@
+spaces
+gradio>=5.0
+audio-separator[gpu]>=0.40
+audioread>=3.0
+soundfile>=0.12
+imageio-ffmpeg>=0.6

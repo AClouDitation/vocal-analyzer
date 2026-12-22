@@ -14,6 +14,7 @@ from typing import Annotated
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -185,9 +186,42 @@ def _env_debug_enabled() -> bool:
     return os.getenv("VOCAL_ANALYZER_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _resolve_cors_origins() -> list[str]:
+    raw = os.getenv("VOCAL_ANALYZER_CORS_ORIGINS", "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    return [
+        "https://aclouditation.github.io",
+        "http://localhost:8765",
+        "http://127.0.0.1:8765",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+
+
+def _resolve_max_upload_bytes() -> int:
+    raw = os.getenv("VOCAL_ANALYZER_MAX_UPLOAD_MB", "").strip()
+    if raw:
+        try:
+            mb = max(1.0, float(raw))
+            return int(mb * 1024 * 1024)
+        except ValueError:
+            pass
+    return 35 * 1024 * 1024  # 35 MB default upload guard
+
+
 def create_app(debug: bool | None = None) -> FastAPI:
     debug_enabled = _env_debug_enabled() if debug is None else debug
+    max_upload_bytes = _resolve_max_upload_bytes()
     app = FastAPI(title="Vocal Analyzer Debug Workbench", version=__version__)
+    cors_origins = _resolve_cors_origins()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+    )
     sessions: OrderedDict[str, _SessionEntry] = OrderedDict()
     jobs: OrderedDict[str, _JobState] = OrderedDict()
     lock = threading.Lock()
@@ -245,6 +279,18 @@ def create_app(debug: bool | None = None) -> FastAPI:
             STATIC_DIR / "index.html",
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.get("/api/health")
+    async def health_check() -> dict[str, object]:
+        sep_info = get_separation_runtime_info()
+        return {
+            "status": "ok",
+            "version": __version__,
+            "separation_available": sep_info["available"],
+            "separation_device": sep_info["device"],
+            "remote_separation_space": sep_info["remote_space"],
+            "max_upload_mb": round(max_upload_bytes / (1024 * 1024), 1),
+        }
 
     @app.get("/api/i18n")
     async def get_i18n_default(request: Request, lang: str | None = None) -> dict[str, object]:
@@ -455,6 +501,12 @@ def create_app(debug: bool | None = None) -> FastAPI:
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        if len(raw) > max_upload_bytes:
+            limit_mb = round(max_upload_bytes / (1024 * 1024), 1)
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds maximum allowed size of {limit_mb} MB.",
+            )
 
         cls_params = ClassifierParams()
         if params_json:
@@ -553,6 +605,12 @@ def create_app(debug: bool | None = None) -> FastAPI:
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        if len(raw) > max_upload_bytes:
+            limit_mb = round(max_upload_bytes / (1024 * 1024), 1)
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds maximum allowed size of {limit_mb} MB.",
+            )
 
         cls_params = ClassifierParams()
         if params_json:

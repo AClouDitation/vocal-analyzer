@@ -201,8 +201,22 @@ def _is_model_cached(model_dir: Path, filename: str) -> bool:
     return any(model_dir.glob(f"{stem}*"))
 
 
+def get_remote_separation_space() -> str | None:
+    """Return configured Hugging Face ZeroGPU Gradio Space ID/URL, if any."""
+    val = os.getenv("VOCAL_ANALYZER_SEPARATION_SPACE", "").strip()
+    return val or None
+
+
 def detect_compute_device(locale: str = DEFAULT_LOCALE) -> dict[str, object]:
-    """Detect whether PyTorch CUDA GPU acceleration is available."""
+    """Detect remote ZeroGPU Space or local PyTorch CUDA/MPS/CPU compute device."""
+    remote_space = get_remote_separation_space()
+    if remote_space:
+        return {
+            "device": "HF ZeroGPU (Remote)",
+            "cuda_available": True,
+            "gpu_name": f"HF ZeroGPU ({remote_space})",
+            "torch_version": None,
+        }
     try:
         import torch
 
@@ -237,7 +251,14 @@ def detect_compute_device(locale: str = DEFAULT_LOCALE) -> dict[str, object]:
 
 
 def is_separator_available() -> bool:
-    """Return True if ``audio-separator`` is importable in the current environment."""
+    """Return True if remote ZeroGPU Space or local ``audio-separator`` is available."""
+    if get_remote_separation_space():
+        try:
+            import importlib.util
+
+            return importlib.util.find_spec("gradio_client") is not None
+        except Exception:
+            return False
     try:
         import importlib.util
 
@@ -249,11 +270,13 @@ def is_separator_available() -> bool:
 def get_separation_runtime_info(locale: str = DEFAULT_LOCALE) -> dict[str, object]:
     """Summary of available models, local cache state, and compute device for UI/CLI."""
     canonical = normalize_locale(locale)
+    remote_space = get_remote_separation_space()
     model_dir = get_model_cache_dir()
     dev = detect_compute_device(canonical)
     localized_models = []
     for m in SEPARATION_MODELS:
-        d = m.to_dict(cached=_is_model_cached(model_dir, m.filename))
+        is_cached = True if remote_space else _is_model_cached(model_dir, m.filename)
+        d = m.to_dict(cached=is_cached)
         lbl = t(f"separation.models.{m.id}.label", canonical)
         desc = t(f"separation.models.{m.id}.desc", canonical)
         if not lbl.startswith("separation.models."):
@@ -263,6 +286,7 @@ def get_separation_runtime_info(locale: str = DEFAULT_LOCALE) -> dict[str, objec
         localized_models.append(d)
     return {
         "available": is_separator_available(),
+        "remote_space": remote_space,
         "default_model": DEFAULT_SEPARATION_MODEL,
         "device": dev["device"],
         "cuda_available": dev["cuda_available"],
@@ -366,6 +390,80 @@ def _localized_model_label(spec: SeparationModelSpec, locale: str) -> str:
     return val if val != key else spec.label
 
 
+def _align_separated_audio(
+    audio: np.ndarray,
+    sr: int,
+    vocal_data: np.ndarray,
+    out_sr: int,
+) -> np.ndarray:
+    """Resample and channel-align separated vocal audio to match the input array."""
+    if out_sr != sr:
+        from scipy import signal
+
+        gcd = math.gcd(int(out_sr), int(sr))
+        up = int(sr) // gcd
+        down = int(out_sr) // gcd
+        vocal_data = signal.resample_poly(vocal_data, up, down, axis=0).astype(np.float32)
+
+    if audio.ndim == 1:
+        mono = np.mean(vocal_data, axis=1, dtype=np.float32)
+        return _match_length(audio, mono)
+
+    if vocal_data.shape[1] != audio.shape[1]:
+        mono = np.mean(vocal_data, axis=1, dtype=np.float32)
+        vocal_data = np.repeat(mono[:, None], audio.shape[1], axis=1)
+    return _match_length(audio, vocal_data).astype(np.float32)
+
+
+def _run_remote_gradio_backend(
+    audio: np.ndarray,
+    sr: int,
+    spec: SeparationModelSpec,
+    progress_cb: Callable[[float, str], None] | None = None,
+    locale: str = DEFAULT_LOCALE,
+) -> np.ndarray:
+    """Delegate vocal separation to a remote Hugging Face ZeroGPU Gradio Space."""
+    space_id = get_remote_separation_space()
+    if not space_id:
+        raise RuntimeError("VOCAL_ANALYZER_SEPARATION_SPACE is not configured.")
+    try:
+        from gradio_client import Client, handle_file
+    except ImportError as exc:
+        raise RuntimeError(
+            "gradio_client is required for remote ZeroGPU separation. "
+            "Install with `pip install gradio-client`."
+        ) from exc
+
+    model_lbl = _localized_model_label(spec, locale)
+    hf_token = os.getenv("HF_TOKEN", "").strip() or None
+
+    with tempfile.TemporaryDirectory(prefix="vocal_sep_remote_") as tmp:
+        in_wav = Path(tmp) / "input_mix.wav"
+        sf.write(in_wav, np.clip(audio, -1.0, 1.0).astype(np.float32), sr, subtype="PCM_16")
+
+        if progress_cb is not None:
+            progress_cb(0.15, t("progress.loadSepModel", locale, model=model_lbl))
+
+        client = Client(space_id, token=hf_token)
+
+        if progress_cb is not None:
+            progress_cb(0.45, t("progress.separating", locale, model=model_lbl))
+
+        result = client.predict(
+            audio_path=handle_file(str(in_wav)),
+            model_id=spec.id,
+            api_name="/separate_vocals",
+        )
+        out_path = Path(result[0] if isinstance(result, (list, tuple)) else result)
+        if not out_path.exists():
+            raise RuntimeError(t("separation.errNoOutput", locale))
+
+        vocal_data, out_sr = sf.read(out_path, dtype="float32", always_2d=True)
+        if progress_cb is not None:
+            progress_cb(0.95, t("progress.alignSr", locale))
+        return _align_separated_audio(audio, sr, vocal_data, int(out_sr))
+
+
 def _run_audio_separator_backend(
     audio: np.ndarray,
     sr: int,
@@ -411,24 +509,7 @@ def _run_audio_separator_backend(
         if progress_cb is not None:
             progress_cb(0.95, t("progress.alignSr", locale))
 
-        # Match input channel layout and sample rate cleanly
-        if out_sr != sr:
-            from scipy import signal
-
-            gcd = math.gcd(int(out_sr), int(sr))
-            up = int(sr) // gcd
-            down = int(out_sr) // gcd
-            vocal_data = signal.resample_poly(vocal_data, up, down, axis=0).astype(np.float32)
-
-        if audio.ndim == 1:
-            mono = np.mean(vocal_data, axis=1, dtype=np.float32)
-            return _match_length(audio, mono)
-
-        # Keep stereo/multi-channel aligned with input
-        if vocal_data.shape[1] != audio.shape[1]:
-            mono = np.mean(vocal_data, axis=1, dtype=np.float32)
-            vocal_data = np.repeat(mono[:, None], audio.shape[1], axis=1)
-        return _match_length(audio, vocal_data).astype(np.float32)
+        return _align_separated_audio(audio, sr, vocal_data, int(out_sr))
 
 
 def separate_vocals(
@@ -488,6 +569,10 @@ def separate_vocals(
 
     if backend_fn is not None:
         vocal_audio = backend_fn(audio, sr, spec, use_autocast, progress_cb)
+    elif get_remote_separation_space():
+        vocal_audio = _run_remote_gradio_backend(
+            audio, sr, spec, progress_cb, locale=canonical
+        )
     else:
         vocal_audio = _run_audio_separator_backend(
             audio, sr, spec, use_autocast, progress_cb, locale=canonical
